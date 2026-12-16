@@ -11,6 +11,7 @@ pub enum AppMode {
     Prefix,
     Switcher,
     SystemInfo,
+    Tray,
 }
 
 #[derive(Debug, Clone)]
@@ -53,6 +54,29 @@ pub fn draw_status_bar(f: &mut Frame, area: Rect, theme: ThemeMode) {
     if !generation.is_empty() {
         status_text.push_str("| ");
         status_text.push_str(&generation);
+        status_text.push(' ');
+    }
+
+    let mut chips = Vec::new();
+    if let Some((percent, charging)) = crate::sys::battery_status() {
+        let charging_mark = if charging { "*" } else { "" };
+        chips.push(format!("bat {}%{}", percent, charging_mark));
+    }
+    if let Some(iface) = crate::sys::primary_net_iface() {
+        let truncated = if iface.len() > 8 {
+            format!("{}…", &iface[..8])
+        } else {
+            iface
+        };
+        chips.push(truncated);
+    }
+    if let Some(vol) = crate::sys::audio_volume_percent() {
+        chips.push(format!("vol {}%", vol));
+    }
+
+    if !chips.is_empty() {
+        status_text.push_str("| ");
+        status_text.push_str(&chips.join(" | "));
         status_text.push(' ');
     }
 
@@ -121,6 +145,60 @@ pub fn draw_system_info(f: &mut Frame, full: Rect, theme: ThemeMode) {
 
     lines.push(Line::raw("").style(Theme::style_text(theme)));
     lines.push(Line::raw("Esc / click outside to close").style(Theme::style_accent(theme)));
+
+    let paragraph = Paragraph::new(lines)
+        .style(Theme::style_text(theme))
+        .alignment(Alignment::Left);
+    f.render_widget(paragraph, inner);
+}
+
+pub fn tray_panel_rect(full: Rect) -> Rect {
+    let width = 36u16.min(full.width.saturating_sub(2)).max(20);
+    let height = 9u16.min(full.height.saturating_sub(2)).max(7);
+    let x = full.x + (full.width.saturating_sub(width + 1));
+    let y = full.y + 1;
+    Rect { x, y, width, height }
+}
+
+pub fn draw_tray(f: &mut Frame, full: Rect, theme: ThemeMode) {
+    let area = tray_panel_rect(full);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" ◇ Tray ")
+        .border_style(Theme::style_accent(theme))
+        .style(Theme::style_panel(theme));
+
+    f.render_widget(Clear, area);
+    f.render_widget(block.clone(), area);
+
+    let inner = block.inner(area);
+
+    let battery_text = crate::sys::battery_status()
+        .map(|(percent, charging)| {
+            if charging {
+                format!("Battery: {}% (charging)", percent)
+            } else {
+                format!("Battery: {}%", percent)
+            }
+        })
+        .unwrap_or_else(|| "Battery: n/a".to_string());
+
+    let network_text = crate::sys::primary_net_iface()
+        .map(|iface| format!("Network: {}", iface))
+        .unwrap_or_else(|| "Network: n/a".to_string());
+
+    let volume_text = crate::sys::audio_volume_percent()
+        .map(|vol| format!("Volume: {}%", vol))
+        .unwrap_or_else(|| "Volume: n/a".to_string());
+
+    let lines = vec![
+        Line::raw(battery_text).style(Theme::style_text(theme)),
+        Line::raw(network_text).style(Theme::style_text(theme)),
+        Line::raw(volume_text).style(Theme::style_text(theme)),
+        Line::raw("").style(Theme::style_text(theme)),
+        Line::raw("Esc / click outside to close").style(Theme::style_accent(theme)),
+    ];
 
     let paragraph = Paragraph::new(lines)
         .style(Theme::style_text(theme))

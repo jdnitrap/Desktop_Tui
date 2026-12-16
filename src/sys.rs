@@ -155,6 +155,109 @@ pub fn get_nixos_generation() -> Option<String> {
     None
 }
 
+/// Battery percent 0–100 and charging flag, from `/sys/class/power_supply/BAT*`.
+/// Prefer first BAT* with `capacity`. `None` if no battery (desktop).
+pub fn battery_status() -> Option<(u8, bool)> {
+    let dir = Path::new("/sys/class/power_supply");
+    let Ok(entries) = fs::read_dir(dir) else {
+        return None;
+    };
+
+    let mut bat_entries = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name.starts_with("BAT") {
+            bat_entries.push(entry.path());
+        }
+    }
+
+    for bat_path in bat_entries {
+        let capacity_path = bat_path.join("capacity");
+        let status_path = bat_path.join("status");
+
+        if let Ok(capacity_str) = fs::read_to_string(&capacity_path) {
+            if let Ok(capacity) = capacity_str.trim().parse::<u8>() {
+                let charging = if let Ok(status) = fs::read_to_string(&status_path) {
+                    let status = status.trim();
+                    status.contains("Charging")
+                } else {
+                    false
+                };
+                return Some((capacity, charging));
+            }
+        }
+    }
+
+    None
+}
+
+/// Primary non-loopback net iface name that is `up` (operstate), else first non-lo.
+/// Skip `lo`. Read `/sys/class/net/<iface>/operstate`. `None` if nothing usable.
+pub fn primary_net_iface() -> Option<String> {
+    let dir = Path::new("/sys/class/net");
+    let Ok(entries) = fs::read_dir(dir) else {
+        return None;
+    };
+
+    let mut up_iface: Option<String> = None;
+    let mut any_iface: Option<String> = None;
+
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name == "lo" {
+            continue;
+        }
+
+        if any_iface.is_none() {
+            any_iface = Some(name.to_string());
+        }
+
+        if up_iface.is_none() {
+            let operstate_path = entry.path().join("operstate");
+            if let Ok(operstate) = fs::read_to_string(&operstate_path) {
+                if operstate.trim() == "up" {
+                    up_iface = Some(name.to_string());
+                }
+            }
+        }
+    }
+
+    up_iface.or(any_iface)
+}
+
+/// Volume percent 0–100 via `wpctl get-volume` (PipeWire) if `wpctl` exists on PATH.
+/// Parse a line containing `Volume: 0.40` → 40. `None` if wpctl missing/fails.
+pub fn audio_volume_percent() -> Option<u8> {
+    let output = std::process::Command::new("wpctl")
+        .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
+        .output()
+        .ok()?;
+
+    if !output.status.success() {
+        return None;
+    }
+
+    let stdout = String::from_utf8(output.stdout).ok()?;
+    parse_wpctl_volume(&stdout)
+}
+
+fn parse_wpctl_volume(output: &str) -> Option<u8> {
+    for line in output.lines() {
+        if let Some(vol_part) = line.split("Volume:").nth(1) {
+            let vol_part = vol_part.trim();
+            if let Some(num_str) = vol_part.split_whitespace().next() {
+                if let Ok(vol_f) = num_str.parse::<f32>() {
+                    let percent = ((vol_f * 100.0).round() as u8).min(100);
+                    return Some(percent);
+                }
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,5 +294,38 @@ mod tests {
         for &gen in &gens {
             assert!(seen.insert(gen), "duplicate generation");
         }
+    }
+
+    #[test]
+    fn parse_wpctl_volume_simple() {
+        let output = "Volume: 0.40\n";
+        assert_eq!(parse_wpctl_volume(output), Some(40));
+    }
+
+    #[test]
+    fn parse_wpctl_volume_max() {
+        let output = "Volume: 1.00\n";
+        assert_eq!(parse_wpctl_volume(output), Some(100));
+    }
+
+    #[test]
+    fn parse_wpctl_volume_zero() {
+        let output = "Volume: 0.00\n";
+        assert_eq!(parse_wpctl_volume(output), Some(0));
+    }
+
+    #[test]
+    fn battery_status_probes() {
+        battery_status();
+    }
+
+    #[test]
+    fn primary_net_iface_probes() {
+        primary_net_iface();
+    }
+
+    #[test]
+    fn audio_volume_percent_probes() {
+        audio_volume_percent();
     }
 }

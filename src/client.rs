@@ -281,6 +281,12 @@ impl Client {
                     self.mode = AppMode::Normal;
                 }
             }
+            AppMode::Tray => {
+                use crossterm::event::KeyCode;
+                if key.code == KeyCode::Esc {
+                    self.mode = AppMode::Normal;
+                }
+            }
             AppMode::Normal => {
                 if key.code == KeyCode::Tab && key.modifiers.contains(crossterm::event::KeyModifiers::ALT) {
                     self.mode = AppMode::Switcher;
@@ -629,16 +635,31 @@ impl Client {
             return Ok(());
         }
 
-        // Status bar (row 0) click to toggle SystemInfo
+        const TRAY_HIT_ZONE: u16 = 28;
+
+        // Status bar (row 0) click to toggle SystemInfo or Tray
         if matches!(
             mouse.kind,
             crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)
         ) && mouse.row == 0
         {
-            if self.mode == AppMode::Normal || self.mode == AppMode::Prefix {
-                self.mode = AppMode::SystemInfo;
-            } else if self.mode == AppMode::SystemInfo {
-                self.mode = AppMode::Normal;
+            let tray_zone_start = cols.saturating_sub(TRAY_HIT_ZONE);
+            if mouse.column >= tray_zone_start {
+                if self.mode == AppMode::Normal || self.mode == AppMode::Prefix {
+                    self.mode = AppMode::Tray;
+                } else if self.mode == AppMode::Tray {
+                    self.mode = AppMode::Normal;
+                } else if self.mode == AppMode::SystemInfo {
+                    self.mode = AppMode::Tray;
+                }
+            } else {
+                if self.mode == AppMode::Normal || self.mode == AppMode::Prefix {
+                    self.mode = AppMode::SystemInfo;
+                } else if self.mode == AppMode::SystemInfo {
+                    self.mode = AppMode::Normal;
+                } else if self.mode == AppMode::Tray {
+                    self.mode = AppMode::SystemInfo;
+                }
             }
             return Ok(());
         }
@@ -696,6 +717,34 @@ impl Client {
             return Ok(());
         }
 
+        // Tray click outside panel to close
+        if self.mode == AppMode::Tray {
+            if matches!(
+                mouse.kind,
+                crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)
+            ) {
+                let panel = ui::tray_panel_rect(Rect {
+                    x: 0,
+                    y: 0,
+                    width: cols,
+                    height: rows,
+                });
+                if mouse.column >= panel.x
+                    && mouse.column < panel.x + panel.width
+                    && mouse.row >= panel.y
+                    && mouse.row < panel.y + panel.height
+                {
+                    // Click inside panel: no-op
+                    return Ok(());
+                } else {
+                    // Click outside: close
+                    self.mode = AppMode::Normal;
+                    return Ok(());
+                }
+            }
+            return Ok(());
+        }
+
         // Launcher scroll / click while open.
         if self.mode == AppMode::Launcher {
             match mouse.kind {
@@ -721,7 +770,7 @@ impl Client {
 
         // Middle-click paste into focused PTY.
         if matches!(mouse.kind, crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Middle)) {
-            if rows >= 3 && mouse.row > 0 && mouse.row + 1 < rows && self.mode != AppMode::Launcher {
+            if rows >= 3 && mouse.row > 0 && mouse.row + 1 < rows && self.mode != AppMode::Launcher && self.mode != AppMode::Tray {
                 if let Ok(guard) = self.last_clipboard.lock() {
                     if let Some(text) = guard.as_ref() {
                         if !text.is_empty() {
@@ -733,6 +782,11 @@ impl Client {
                     }
                 }
             }
+            return Ok(());
+        }
+
+        // Don't forward workspace mouse to daemon while Tray is open
+        if self.mode == AppMode::Tray {
             return Ok(());
         }
 
@@ -903,6 +957,9 @@ impl Client {
             }
             AppMode::SystemInfo => {
                 ui::draw_system_info(f, size, theme);
+            }
+            AppMode::Tray => {
+                ui::draw_tray(f, size, theme);
             }
             AppMode::Normal | AppMode::Prefix => {}
         }
