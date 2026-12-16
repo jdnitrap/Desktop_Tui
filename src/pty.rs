@@ -1,4 +1,4 @@
-use crate::terminal::{TerminalGrid, TerminalState};
+use crate::terminal::TerminalGrid;
 use anyhow::Result;
 use crossterm::event::KeyEvent;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 
 pub struct PtyPane {
     tx: mpsc::UnboundedSender<Vec<u8>>,
-    terminal: Arc<Mutex<TerminalState>>,
+    terminal: Arc<Mutex<crate::alacritty_vt::AlacrittyVt>>,
     master: Mutex<Box<dyn MasterPty + Send>>,
     child: Mutex<Option<Box<dyn portable_pty::Child + Send + Sync>>>,
     dead: bool,
@@ -45,7 +45,7 @@ impl PtyPane {
         let writer = Arc::new(Mutex::new(pty_pair.master.take_writer()?));
         let writer_clone = writer.clone();
 
-        let terminal = Arc::new(Mutex::new(TerminalState::new(cols as usize, rows as usize)));
+        let terminal = Arc::new(Mutex::new(crate::alacritty_vt::AlacrittyVt::new(cols as usize, rows as usize)));
         let terminal_clone = terminal.clone();
 
         // Blocking PTY reads must not run on the tokio worker threads — that
@@ -59,10 +59,8 @@ impl PtyPane {
                 match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
-                        if let Ok(term) = terminal_clone.lock() {
-                            for &byte in &buf[..n] {
-                                term.process_byte(byte);
-                            }
+                        if let Ok(mut term) = terminal_clone.lock() {
+                            term.process_bytes(&buf[..n]);
                         }
                     }
                     Err(_) => break,
@@ -164,7 +162,7 @@ impl PtyPane {
                 pixel_height: 0,
             });
         }
-        if let Ok(terminal) = self.terminal.lock() {
+        if let Ok(mut terminal) = self.terminal.lock() {
             terminal.resize(cols as usize, rows as usize);
         }
         Ok(())
@@ -175,11 +173,11 @@ impl PtyPane {
     }
 
     pub fn get_grid(&self) -> Option<TerminalGrid> {
-        self.terminal.lock().ok().map(|t| t.get_grid())
+        self.terminal.lock().ok().map(|t| t.to_terminal_grid())
     }
 
     pub fn get_osc_title(&self) -> Option<String> {
-        self.terminal.lock().ok().and_then(|t| t.get_title())
+        self.terminal.lock().ok().and_then(|t| t.take_title())
     }
 
     pub fn get_screen_buffer(&self) -> Option<String> {

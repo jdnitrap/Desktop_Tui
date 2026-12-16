@@ -175,9 +175,9 @@ async fn kill_command() -> Result<()> {
     }
 
     for _ in 0..40 {
-        let sock_gone = !socket_path.exists();
-        let proc_gone = !daemon_process_running();
-        if sock_gone && proc_gone {
+        // Socket removal is the source of truth for *this* daemon. A broad
+        // `pgrep -f 'desktop-tui daemon'` also matches nspawn/lab copies.
+        if !socket_path.exists() {
             println!("Daemon killed");
             return Ok(());
         }
@@ -188,19 +188,12 @@ async fn kill_command() -> Result<()> {
         let _ = std::fs::remove_file(&socket_path);
     }
 
-    if daemon_process_running() {
-        anyhow::bail!("daemon did not exit after Shutdown (process still running)");
+    if socket_path.exists() {
+        anyhow::bail!("daemon did not exit after Shutdown (socket still present)");
     }
 
     println!("Daemon killed");
     Ok(())
-}
-
-fn daemon_process_running() -> bool {
-    let output = std::process::Command::new("pgrep")
-        .args(["-f", "desktop-tui daemon"])
-        .output();
-    matches!(output, Ok(o) if !o.stdout.is_empty())
 }
 
 async fn launch_command(cmd_args: Vec<String>) -> Result<()> {

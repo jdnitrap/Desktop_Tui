@@ -1,7 +1,8 @@
-use alacritty_terminal::event::VoidListener;
+use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::term::{Config, Term};
 use alacritty_terminal::vte::ansi;
+use std::sync::{Arc, Mutex};
 
 struct Size {
     columns: usize,
@@ -20,10 +21,36 @@ impl Dimensions for Size {
     }
 }
 
-/// Thin alacritty-backed VT (not wired into PtyPane yet).
+#[derive(Clone, Default)]
+struct DtuiListener {
+    title: Arc<Mutex<Option<String>>>,
+    clipboard: Arc<Mutex<Option<String>>>,
+}
+
+impl EventListener for DtuiListener {
+    fn send_event(&self, event: Event) {
+        match event {
+            Event::Title(t) => {
+                if let Ok(mut g) = self.title.lock() {
+                    *g = Some(t);
+                }
+            }
+            Event::ClipboardStore(_ty, text) => {
+                if let Ok(mut g) = self.clipboard.lock() {
+                    *g = Some(text);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Thin alacritty-backed VT wired into PtyPane.
 pub struct AlacrittyVt {
-    term: Term<VoidListener>,
+    term: Term<DtuiListener>,
     parser: ansi::Processor,
+    title: Arc<Mutex<Option<String>>>,
+    clipboard: Arc<Mutex<Option<String>>>,
 }
 
 impl AlacrittyVt {
@@ -32,10 +59,18 @@ impl AlacrittyVt {
             columns: cols.max(2),
             screen_lines: rows.max(2),
         };
-        let term = Term::new(Config::default(), &size, VoidListener);
+        let title = Arc::new(Mutex::new(None));
+        let clipboard = Arc::new(Mutex::new(None));
+        let listener = DtuiListener {
+            title: title.clone(),
+            clipboard: clipboard.clone(),
+        };
+        let term = Term::new(Config::default(), &size, listener);
         Self {
             term,
             parser: ansi::Processor::new(),
+            title,
+            clipboard,
         }
     }
 
@@ -74,6 +109,125 @@ impl AlacrittyVt {
         }
 
         lines
+    }
+
+    pub fn take_title(&self) -> Option<String> {
+        self.title.lock().ok().and_then(|mut g| g.take())
+    }
+
+    pub fn take_clipboard(&self) -> Option<String> {
+        self.clipboard.lock().ok().and_then(|mut g| g.take())
+    }
+
+    pub fn to_terminal_grid(&self) -> crate::terminal::TerminalGrid {
+        use alacritty_terminal::vte::ansi::{Color, NamedColor};
+        use alacritty_terminal::term::cell::Flags;
+
+        let grid = self.term.grid();
+        let width = grid.columns();
+        let height = grid.screen_lines();
+
+        let color_map = |c: &Color| -> u32 {
+            match c {
+                Color::Named(nc) => match nc {
+                    NamedColor::Black => 0x000000,
+                    NamedColor::Red => 0xff0000,
+                    NamedColor::Green => 0x00ff00,
+                    NamedColor::Yellow => 0xffff00,
+                    NamedColor::Blue => 0x0000ff,
+                    NamedColor::Magenta => 0xff00ff,
+                    NamedColor::Cyan => 0x00ffff,
+                    NamedColor::White => 0xe8e0d4,
+                    NamedColor::BrightBlack => 0x808080,
+                    NamedColor::BrightRed => 0xff8080,
+                    NamedColor::BrightGreen => 0x80ff80,
+                    NamedColor::BrightYellow => 0xffff80,
+                    NamedColor::BrightBlue => 0x8080ff,
+                    NamedColor::BrightMagenta => 0xff80ff,
+                    NamedColor::BrightCyan => 0x80ffff,
+                    NamedColor::BrightWhite => 0xffffff,
+                    NamedColor::Foreground => 0xe8e0d4,
+                    NamedColor::Background => 0x0a0a0a,
+                    NamedColor::Cursor => 0xe8e0d4,
+                    _ => 0xe8e0d4,
+                },
+                Color::Spec(rgb) => {
+                    ((rgb.r as u32) << 16) | ((rgb.g as u32) << 8) | (rgb.b as u32)
+                }
+                Color::Indexed(n) => {
+                    let table = [
+                        0x000000, 0xff0000, 0x00ff00, 0xffff00, 0x0000ff, 0xff00ff, 0x00ffff,
+                        0xe8e0d4, 0x808080, 0xff8080, 0x80ff80, 0xffff80, 0x8080ff, 0xff80ff,
+                        0x80ffff, 0xffffff,
+                    ];
+                    if (*n as usize) < 16 {
+                        table[*n as usize]
+                    } else {
+                        0xe8e0d4
+                    }
+                }
+            }
+        };
+
+        let mut rows = Vec::with_capacity(height);
+        let topmost_line = grid.topmost_line().0;
+
+        for display_cell in grid.display_iter() {
+            let line_offset = display_cell.point.line.0 - topmost_line;
+            let line_index = line_offset as usize;
+
+            while rows.len() <= line_index {
+                rows.push(Vec::new());
+            }
+
+            let cell = &display_cell.cell;
+            let fg = color_map(&cell.fg);
+            let bg = color_map(&cell.bg);
+
+            let bold = cell.flags.contains(Flags::BOLD) || cell.flags.contains(Flags::DIM_BOLD);
+            let italic = cell.flags.contains(Flags::ITALIC);
+            let underline = cell.flags.intersects(Flags::ALL_UNDERLINES);
+
+            let style = crate::terminal::CellStyle {
+                foreground: fg,
+                background: bg,
+                bold,
+                italic,
+                underline,
+            };
+
+            rows[line_index].push(crate::terminal::Cell {
+                c: cell.c,
+                style,
+            });
+        }
+
+        for row in &mut rows {
+            while row.len() < width {
+                row.push(crate::terminal::Cell {
+                    c: ' ',
+                    style: crate::terminal::CellStyle::default(),
+                });
+            }
+            row.truncate(width);
+        }
+
+        while rows.len() < height {
+            rows.push(vec![
+                crate::terminal::Cell {
+                    c: ' ',
+                    style: crate::terminal::CellStyle::default(),
+                };
+                width
+            ]);
+        }
+        rows.truncate(height);
+
+        crate::terminal::TerminalGrid {
+            rows,
+            width,
+            height,
+        }
     }
 }
 
