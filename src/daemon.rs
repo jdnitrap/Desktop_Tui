@@ -59,12 +59,19 @@ impl Daemon {
         }
         wm.switch_workspace(session.active_workspace);
 
+        wm.layout = match session.layout.as_str() {
+            "vsplit" => crate::wm::TileLayout::VSplit,
+            "hsplit" => crate::wm::TileLayout::HSplit,
+            _ => crate::wm::TileLayout::Single,
+        };
+
         // Clear saved session after successful restore to avoid duplicates on next start
         if had_saved_windows {
             let empty_session = SavedSession {
                 workspaces: vec![SavedWorkspace { windows: vec![] }; 4],
                 active_workspace: 0,
                 theme: session.theme,
+                layout: "single".into(),
             };
             let _ = save_session(&empty_session);
         }
@@ -163,7 +170,10 @@ async fn handle_client(
                 match read_result? {
                     0 => break,
                     _ => {
-                        if let Ok(msg) = serde_json::from_str::<ClientMessage>(&line) {
+                        // Take the line so `continue` inside handlers cannot leave
+                        // stale bytes for the next read_line (which appends).
+                        let raw = std::mem::take(&mut line);
+                        if let Ok(msg) = serde_json::from_str::<ClientMessage>(&raw) {
                             match msg {
                                 ClientMessage::Sync => {
                                     if let Some(text) = take_any_clipboard(&wm).await {
@@ -637,6 +647,11 @@ async fn save_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
         workspaces,
         active_workspace: wm.active_workspace,
         theme: theme.to_string(),
+        layout: match wm.layout {
+            crate::wm::TileLayout::Single => "single".to_string(),
+            crate::wm::TileLayout::VSplit => "vsplit".to_string(),
+            crate::wm::TileLayout::HSplit => "hsplit".to_string(),
+        },
     };
 
     save_session(&session)?;

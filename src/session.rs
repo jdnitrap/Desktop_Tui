@@ -20,6 +20,12 @@ pub struct SavedSession {
     pub workspaces: Vec<SavedWorkspace>,
     pub active_workspace: usize,
     pub theme: String,
+    #[serde(default = "default_layout")]
+    pub layout: String,
+}
+
+fn default_layout() -> String {
+    "single".to_string()
 }
 
 pub fn session_dir() -> Result<PathBuf> {
@@ -46,6 +52,7 @@ pub fn load_session() -> Result<SavedSession> {
             workspaces: vec![SavedWorkspace { windows: vec![] }; 4],
             active_workspace: 0,
             theme: "night".to_string(),
+            layout: "single".to_string(),
         });
     }
     let json = fs::read_to_string(path)?;
