@@ -91,29 +91,43 @@ After pressing `Ctrl+Space`, type:
 - `Esc` — Close launcher
 
 #### App Discovery
-Desktop_TUI automatically discovers apps from multiple sources:
+Desktop_TUI automatically discovers apps from multiple sources in this order:
 
-1. **`$PATH` executables** — All binaries in your PATH are listed as `pty` apps (default launch mode)
-2. **Flatpak apps** — Run `flatpak list --app` to discover installed Flatpak apps (listed as `gui` kind)
-3. **Config overrides** — Apps in `~/.config/desktop-tui/config.toml` override auto-discovery
+1. **Home Manager/apps.d** — Declarative apps from `~/.config/desktop-tui/apps.d/` (highest priority)
+2. **Config apps** — Apps in `~/.config/desktop-tui/config.toml` `[[apps]]` section
+3. **`$PATH` executables** — All binaries in your PATH are listed as `pty` apps (default launch mode)
+4. **Flatpak apps** — Run `flatpak list --app` to discover installed Flatpak apps (listed as `gui` kind)
 
-Example config to pin or override apps:
+#### Declarative Apps
+
+Add apps to your `~/.config/desktop-tui/config.toml`:
+
 ```toml
+# ~/.config/desktop-tui/config.toml
+theme = "night"
+
 [[apps]]
-name = "Helix"
-command = "hx"
+name = "btop"
+command = "btop"
 kind = "pty"
-source = "nix"
 
 [[apps]]
 name = "Firefox"
-command = "flatpak"
-args = ["run", "org.mozilla.firefox"]
+command = "firefox"
 kind = "gui"
-source = "flatpak"
+
+[[apps]]
+name = "Editor"
+command = "helix"
+kind = "pty"
 ```
 
-**Current limitations:** `gui` apps show an error "No graphical display backend yet" (display backends via reuse-display or nested compositor are planned for a later phase).
+Declarative apps appear first in the launcher (`/` or `Ctrl+Space`). The `kind` field controls how the app is launched:
+- `pty` — Runs inside a new PTY window (default for terminals/CLI tools)
+- `gui` — Spawns on an existing Wayland/X11 display when `WAYLAND_DISPLAY`/`DISPLAY` is set
+- `shell` — Same launch path as `pty` today (reserved for future shell-job semantics)
+
+If Home Manager is used, set `programs.desktop-tui.apps` to generate `~/.config/desktop-tui/apps.d/hm-apps.toml` (merged first).
 
 ### Workspaces
 - Each workspace has its own set of windows

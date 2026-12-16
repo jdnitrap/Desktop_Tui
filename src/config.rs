@@ -3,6 +3,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
+use std::path::Path;
 use std::process::Command;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -49,7 +50,64 @@ impl Default for Config {
     }
 }
 
+fn merge_apps(apps_d: Vec<App>, config_apps: Vec<App>, path_apps: Vec<App>) -> Vec<App> {
+    let mut result = Vec::new();
+    let mut seen = HashMap::new();
+
+    for app in apps_d {
+        if !app.name.is_empty() && !app.command.is_empty() {
+            seen.insert(app.name.clone(), true);
+            let mut app = app;
+            app.source = "apps.d".into();
+            result.push(app);
+        }
+    }
+
+    for app in config_apps {
+        if !app.name.is_empty() && !app.command.is_empty() && !seen.contains_key(&app.name) {
+            seen.insert(app.name.clone(), true);
+            let mut app = app;
+            app.source = "config".into();
+            result.push(app);
+        }
+    }
+
+    for app in path_apps {
+        if !seen.contains_key(&app.name) {
+            seen.insert(app.name.clone(), true);
+            result.push(app);
+        }
+    }
+
+    result
+}
+
 impl Config {
+    fn load_apps_d(config_dir: &Path) -> Vec<App> {
+        let apps_d_dir = config_dir.join("apps.d");
+        let mut all_apps = Vec::new();
+
+        if let Ok(entries) = fs::read_dir(&apps_d_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().map_or(false, |e| e == "toml") {
+                    if let Ok(content) = fs::read_to_string(&path) {
+                        #[derive(Deserialize)]
+                        struct AppsList {
+                            #[serde(default)]
+                            apps: Vec<App>,
+                        }
+                        if let Ok(parsed) = toml::from_str::<AppsList>(&content) {
+                            all_apps.extend(parsed.apps);
+                        }
+                    }
+                }
+            }
+        }
+
+        all_apps
+    }
+
     pub fn load() -> Result<Self> {
         let config_path = crate::theme::Theme::config_path();
 
@@ -74,7 +132,10 @@ impl Config {
     }
 
     pub fn discover_apps() -> Result<Vec<App>> {
-        let mut apps = Vec::new();
+        let config = Config::load().unwrap_or_default();
+        let apps_d = Config::load_apps_d(&crate::theme::Theme::config_dir());
+
+        let mut path_apps = Vec::new();
         let mut seen = HashMap::new();
 
         if let Ok(path_var) = std::env::var("PATH") {
@@ -86,7 +147,7 @@ impl Config {
                                 if let Some(name) = entry.file_name().to_str() {
                                     if !seen.contains_key(name) {
                                         seen.insert(name.to_string(), true);
-                                        apps.push(App {
+                                        path_apps.push(App {
                                             name: name.to_string(),
                                             command: name.to_string(),
                                             args: Vec::new(),
@@ -112,7 +173,7 @@ impl Config {
                     let app_id = line.trim();
                     if !app_id.is_empty() && !seen.contains_key(app_id) {
                         seen.insert(app_id.to_string(), true);
-                        apps.push(App {
+                        path_apps.push(App {
                             name: app_id.to_string(),
                             command: "flatpak".to_string(),
                             args: vec!["run".to_string(), app_id.to_string()],
@@ -124,7 +185,8 @@ impl Config {
             }
         }
 
-        Ok(apps)
+        let merged = merge_apps(apps_d, config.apps, path_apps);
+        Ok(merged)
     }
 }
 
@@ -137,4 +199,68 @@ fn is_executable(metadata: &fs::Metadata) -> bool {
 #[cfg(not(unix))]
 fn is_executable(_metadata: &fs::Metadata) -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_merge_apps() {
+        let config_app = App {
+            name: "hello".to_string(),
+            command: "hello".to_string(),
+            args: vec![],
+            kind: AppKind::Pty,
+            source: String::new(),
+        };
+
+        let path_hello = App {
+            name: "hello".to_string(),
+            command: "hello".to_string(),
+            args: vec![],
+            kind: AppKind::Pty,
+            source: "path".to_string(),
+        };
+
+        let path_world = App {
+            name: "world".to_string(),
+            command: "world".to_string(),
+            args: vec![],
+            kind: AppKind::Pty,
+            source: "path".to_string(),
+        };
+
+        let result = merge_apps(vec![], vec![config_app], vec![path_hello, path_world]);
+
+        assert_eq!(result.len(), 2);
+        assert_eq!(result[0].name, "hello");
+        assert_eq!(result[0].source, "config");
+        assert_eq!(result[1].name, "world");
+        assert_eq!(result[1].source, "path");
+    }
+
+    #[test]
+    fn test_merge_apps_skip_empty() {
+        let empty_app = App {
+            name: String::new(),
+            command: "cmd".to_string(),
+            args: vec![],
+            kind: AppKind::Pty,
+            source: String::new(),
+        };
+
+        let valid_app = App {
+            name: "valid".to_string(),
+            command: "valid".to_string(),
+            args: vec![],
+            kind: AppKind::Pty,
+            source: String::new(),
+        };
+
+        let result = merge_apps(vec![], vec![empty_app, valid_app], vec![]);
+
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].name, "valid");
+    }
 }
