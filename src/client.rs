@@ -488,49 +488,42 @@ impl Client {
         use crossterm::event::KeyCode;
 
         let state = self.state.lock().unwrap();
-        let windows: Vec<String> = state
-            .workspaces
-            .iter()
-            .flat_map(|ws| ws.windows.iter().map(|w| w.title.clone()))
-            .collect();
+        let mut entries: Vec<(usize, usize)> = Vec::new();
+        for (ws_idx, ws) in state.workspaces.iter().enumerate() {
+            for (win_idx, _) in ws.windows.iter().enumerate() {
+                entries.push((ws_idx, win_idx));
+            }
+        }
         drop(state);
 
         match key.code {
             KeyCode::Tab => {
-                if !windows.is_empty() {
-                    self.switcher_selected = (self.switcher_selected + 1) % windows.len();
+                if !entries.is_empty() {
+                    self.switcher_selected = (self.switcher_selected + 1) % entries.len();
                 }
             }
             KeyCode::BackTab => {
-                if !windows.is_empty() {
+                if !entries.is_empty() {
                     self.switcher_selected = if self.switcher_selected == 0 {
-                        windows.len() - 1
+                        entries.len() - 1
                     } else {
                         self.switcher_selected - 1
                     };
                 }
             }
             KeyCode::Enter => {
-                if self.switcher_selected < windows.len() {
-                    let state = self.state.lock().unwrap();
-                    for (ws_idx, ws) in state.workspaces.iter().enumerate() {
-                        for (win_idx, win) in ws.windows.iter().enumerate() {
-                            if win.title == windows[self.switcher_selected] {
-                                drop(state);
-                                let switch_msg = ClientMessage::Key(SerializedKeyEvent {
-                                    key_code: "c".to_string(),
-                                    modifiers: (crossterm::event::KeyModifiers::CONTROL).bits()
-                                        | ((ws_idx as u8 + 1) & 0xF),
-                                    kind: "Press".to_string(),
-                                });
-                                let mut json = serde_json::to_string(&switch_msg)?;
-                                json.push('\n');
-                                self.tx.send(json.into_bytes())?;
-                                self.mode = AppMode::Normal;
-                                return Ok(());
-                            }
-                        }
+                if self.switcher_selected < entries.len() {
+                    let (workspace_idx, window_idx) = entries[self.switcher_selected];
+                    if let Ok(mut s) = self.state.lock() {
+                        s.active_workspace = workspace_idx;
                     }
+                    let msg = ClientMessage::FocusWindow {
+                        workspace_idx,
+                        window_idx,
+                    };
+                    let mut json = serde_json::to_string(&msg)?;
+                    json.push('\n');
+                    self.tx.send(json.into_bytes())?;
                 }
                 self.mode = AppMode::Normal;
             }

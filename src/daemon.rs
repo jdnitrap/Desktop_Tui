@@ -404,6 +404,21 @@ async fn handle_client(
                             }
                             continue;
                         }
+                        ClientMessage::FocusWindow {
+                            workspace_idx,
+                            window_idx,
+                        } => {
+                            let mut wm_guard = wm.lock().await;
+                            if workspace_idx < wm_guard.workspaces.len()
+                                && window_idx < wm_guard.workspaces[workspace_idx].len()
+                            {
+                                wm_guard.active_workspace = workspace_idx;
+                                // focus_window uses active_workspace — set workspace first.
+                                wm_guard.focus_window(window_idx);
+                            }
+                            drop(wm_guard);
+                            // fall through to StateUpdate
+                        }
                     }
 
                     // Send updated state (WM / launch / theme changes).

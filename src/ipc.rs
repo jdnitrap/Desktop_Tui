@@ -37,6 +37,11 @@ pub enum ClientMessage {
     Sync,
     /// Paste UTF-8 text into the focused PTY (middle-click / clipboard).
     Paste { text: String },
+    /// Focus a window: switch workspace then focus index within that workspace.
+    FocusWindow {
+        workspace_idx: usize,
+        window_idx: usize,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
