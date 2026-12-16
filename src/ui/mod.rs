@@ -12,6 +12,7 @@ pub enum AppMode {
     Switcher,
     SystemInfo,
     Tray,
+    ClipboardHistory,
 }
 
 #[derive(Debug, Clone)]
@@ -199,6 +200,74 @@ pub fn draw_tray(f: &mut Frame, full: Rect, theme: ThemeMode) {
         Line::raw("").style(Theme::style_text(theme)),
         Line::raw("Esc / click outside to close").style(Theme::style_accent(theme)),
     ];
+
+    let paragraph = Paragraph::new(lines)
+        .style(Theme::style_text(theme))
+        .alignment(Alignment::Left);
+    f.render_widget(paragraph, inner);
+}
+
+pub fn clipboard_history_panel_rect(full: Rect) -> Rect {
+    let width = 56u16.min(full.width.saturating_sub(2)).max(20);
+    let height = 16u16.min(full.height.saturating_sub(2)).max(7);
+    let x = (full.width.saturating_sub(width)) / 2;
+    let y = (full.height.saturating_sub(height)) / 2;
+    Rect {
+        x: full.x + x,
+        y: full.y + y,
+        width,
+        height,
+    }
+}
+
+pub fn draw_clipboard_history(
+    f: &mut Frame,
+    full: Rect,
+    entries: &[String],
+    selected: usize,
+    theme: ThemeMode,
+) {
+    let area = clipboard_history_panel_rect(full);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" ◇ Clipboard ")
+        .border_style(Theme::style_accent(theme))
+        .style(Theme::style_panel(theme));
+
+    f.render_widget(Clear, area);
+    f.render_widget(block.clone(), area);
+
+    let inner = block.inner(area);
+
+    let mut lines = Vec::new();
+
+    if entries.is_empty() {
+        lines.push(Line::raw("(empty — copy from a PTY app via OSC 52)").style(Theme::style_text(theme)));
+    } else {
+        for (idx, entry) in entries.iter().take((inner.height as usize).saturating_sub(2)).enumerate() {
+            let display = entry
+                .replace('\n', "⏎")
+                .replace('\r', "⏎");
+            let max_chars = (inner.width as usize).saturating_sub(4);
+            let truncated = if display.chars().count() > max_chars {
+                let take = max_chars.saturating_sub(1);
+                format!("{}…", display.chars().take(take).collect::<String>())
+            } else {
+                display
+            };
+
+            let style = if idx == selected {
+                Theme::style_button_active(theme)
+            } else {
+                Theme::style_button_inactive(theme)
+            };
+            lines.push(Line::raw(truncated).style(style));
+        }
+    }
+
+    lines.push(Line::raw("").style(Theme::style_text(theme)));
+    lines.push(Line::raw("Enter paste · Esc close · ↑↓").style(Theme::style_accent(theme)));
 
     let paragraph = Paragraph::new(lines)
         .style(Theme::style_text(theme))
@@ -398,6 +467,7 @@ pub fn draw_prefix_hint(f: &mut Frame, area: Rect, theme: ThemeMode) {
         Line::raw("d       — Detach").style(Theme::style_text(theme)),
         Line::raw("l       — Cycle layout").style(Theme::style_text(theme)),
         Line::raw("t       — Toggle theme").style(Theme::style_text(theme)),
+        Line::raw("v       — Clipboard history").style(Theme::style_text(theme)),
         Line::raw("SPC/    — Open launcher").style(Theme::style_text(theme)),
         Line::raw("?       — Keep help open").style(Theme::style_text(theme)),
         Line::raw("Esc/q   — Exit prefix mode").style(Theme::style_text(theme)),

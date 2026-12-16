@@ -1,5 +1,6 @@
 mod app;
 mod client;
+mod clipboard_history;
 mod config;
 mod daemon;
 mod ipc;

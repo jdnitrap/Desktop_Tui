@@ -31,7 +31,8 @@ pub struct Client {
     all_apps: Vec<crate::config::App>,
     prefix_active: bool,
     switcher_selected: usize,
-    last_clipboard: Arc<Mutex<Option<String>>>,
+    clipboard_history: Arc<Mutex<Vec<String>>>,
+    clipboard_selected: usize,
     notification: Arc<Mutex<Option<crate::ui::Notification>>>,
 }
 
@@ -72,8 +73,8 @@ impl Client {
         let state = Arc::new(Mutex::new(state));
         let state_clone = state.clone();
 
-        let last_clipboard = Arc::new(Mutex::new(None));
-        let clipboard_clone = last_clipboard.clone();
+        let clipboard_history = Arc::new(Mutex::new(Vec::new()));
+        let clipboard_clone = clipboard_history.clone();
 
         let notification = Arc::new(Mutex::new(None));
         let notification_clone = notification.clone();
@@ -100,7 +101,9 @@ impl Client {
                                     let seq = format!("\x1b]52;c;{}\x07", b64);
                                     let _ = write!(std::io::stdout(), "{}", seq);
                                     let _ = std::io::stdout().flush();
-                                    *clipboard_clone.lock().unwrap() = Some(text);
+                                    if let Ok(mut hist) = clipboard_clone.lock() {
+                                        crate::clipboard_history::push_clipboard_history(&mut hist, text);
+                                    }
                                 }
                                 DaemonMessage::Notification { text } => {
                                     if let Ok(mut n) = notification_clone.lock() {
@@ -172,7 +175,8 @@ impl Client {
             all_apps,
             prefix_active: false,
             switcher_selected: 0,
-            last_clipboard,
+            clipboard_history,
+            clipboard_selected: 0,
             notification,
         })
     }
@@ -285,6 +289,33 @@ impl Client {
                 use crossterm::event::KeyCode;
                 if key.code == KeyCode::Esc {
                     self.mode = AppMode::Normal;
+                }
+            }
+            AppMode::ClipboardHistory => {
+                use crossterm::event::KeyCode;
+                match key.code {
+                    KeyCode::Esc | KeyCode::Char('q') => {
+                        self.mode = AppMode::Normal;
+                    }
+                    KeyCode::Up | KeyCode::Char('k') => {
+                        self.clipboard_selected = self.clipboard_selected.saturating_sub(1);
+                    }
+                    KeyCode::Down | KeyCode::Char('j') => {
+                        let hist = self.clipboard_history.lock().unwrap();
+                        self.clipboard_selected = (self.clipboard_selected + 1).min(hist.len().saturating_sub(1));
+                    }
+                    KeyCode::Enter => {
+                        if let Ok(hist) = self.clipboard_history.lock() {
+                            if let Some(text) = hist.get(self.clipboard_selected).cloned() {
+                                let msg = ClientMessage::Paste { text };
+                                let mut json = serde_json::to_string(&msg)?;
+                                json.push('\n');
+                                self.tx.send(json.into_bytes())?;
+                            }
+                        }
+                        self.mode = AppMode::Normal;
+                    }
+                    _ => {}
                 }
             }
             AppMode::Normal => {
@@ -513,6 +544,11 @@ impl Client {
                 self.tx.send(json.into_bytes())?;
                 self.prefix_active = false;
                 self.mode = AppMode::Normal;
+            }
+            KeyCode::Char('v') => {
+                self.clipboard_selected = 0;
+                self.mode = AppMode::ClipboardHistory;
+                self.prefix_active = false;
             }
             KeyCode::Char('?') => {
                 // Stay in prefix mode so the cheatsheet overlay remains visible.
@@ -745,6 +781,34 @@ impl Client {
             return Ok(());
         }
 
+        // ClipboardHistory click outside panel to close
+        if self.mode == AppMode::ClipboardHistory {
+            if matches!(
+                mouse.kind,
+                crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)
+            ) {
+                let panel = ui::clipboard_history_panel_rect(Rect {
+                    x: 0,
+                    y: 0,
+                    width: cols,
+                    height: rows,
+                });
+                if mouse.column >= panel.x
+                    && mouse.column < panel.x + panel.width
+                    && mouse.row >= panel.y
+                    && mouse.row < panel.y + panel.height
+                {
+                    // Click inside panel: no-op
+                    return Ok(());
+                } else {
+                    // Click outside: close
+                    self.mode = AppMode::Normal;
+                    return Ok(());
+                }
+            }
+            return Ok(());
+        }
+
         // Launcher scroll / click while open.
         if self.mode == AppMode::Launcher {
             match mouse.kind {
@@ -770,9 +834,9 @@ impl Client {
 
         // Middle-click paste into focused PTY.
         if matches!(mouse.kind, crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Middle)) {
-            if rows >= 3 && mouse.row > 0 && mouse.row + 1 < rows && self.mode != AppMode::Launcher && self.mode != AppMode::Tray {
-                if let Ok(guard) = self.last_clipboard.lock() {
-                    if let Some(text) = guard.as_ref() {
+            if rows >= 3 && mouse.row > 0 && mouse.row + 1 < rows && self.mode != AppMode::Launcher && self.mode != AppMode::Tray && self.mode != AppMode::ClipboardHistory {
+                if let Ok(hist) = self.clipboard_history.lock() {
+                    if let Some(text) = hist.first() {
                         if !text.is_empty() {
                             let msg = ClientMessage::Paste { text: text.clone() };
                             let mut json = serde_json::to_string(&msg)?;
@@ -785,8 +849,8 @@ impl Client {
             return Ok(());
         }
 
-        // Don't forward workspace mouse to daemon while Tray is open
-        if self.mode == AppMode::Tray {
+        // Don't forward workspace mouse to daemon while Tray or ClipboardHistory is open
+        if self.mode == AppMode::Tray || self.mode == AppMode::ClipboardHistory {
             return Ok(());
         }
 
@@ -960,6 +1024,11 @@ impl Client {
             }
             AppMode::Tray => {
                 ui::draw_tray(f, size, theme);
+            }
+            AppMode::ClipboardHistory => {
+                if let Ok(hist) = self.clipboard_history.lock() {
+                    ui::draw_clipboard_history(f, size, &hist, self.clipboard_selected, theme);
+                }
             }
             AppMode::Normal | AppMode::Prefix => {}
         }
