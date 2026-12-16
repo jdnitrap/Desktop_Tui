@@ -133,6 +133,11 @@ impl PtyPane {
         Ok(())
     }
 
+    pub async fn send_bytes(&self, data: &[u8]) -> Result<()> {
+        self.tx.send(data.to_vec())?;
+        Ok(())
+    }
+
     pub async fn run_command(&self, cmd: &str) -> Result<()> {
         let command = format!("{}\r", cmd);
         self.tx.send(command.into_bytes())?;

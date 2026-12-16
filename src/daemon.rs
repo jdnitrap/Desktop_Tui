@@ -297,10 +297,6 @@ async fn handle_client(
                             }
                         }
                         ClientMessage::Mouse(mouse) => {
-                            // Only left-button press focuses panes; scroll/drag ignored here.
-                            if mouse.kind != "Down" || mouse.button != 0 {
-                                continue;
-                            }
                             let mut wm_guard = wm.lock().await;
                             let (term_cols, term_rows) = if mouse.cols >= 3 && mouse.rows >= 3 {
                                 (mouse.cols, mouse.rows)
@@ -308,10 +304,48 @@ async fn handle_client(
                                 wm_guard.last_size
                             };
                             // Match client chrome: status row 0, dock last row.
-                            if mouse.row == 0 || mouse.row + 1 >= term_rows {
+                            let in_workspace = mouse.row > 0 && mouse.row + 1 < term_rows;
+
+                            // Handle scroll events: forward to focused pane if over workspace.
+                            // Client sends ScrollUp=button 4, ScrollDown=button 3.
+                            if mouse.kind == "Scroll" && in_workspace {
+                                let scroll_code = match mouse.button {
+                                    4 => 64u16, // ScrollUp
+                                    3 => 65u16, // ScrollDown
+                                    _ => {
+                                        drop(wm_guard);
+                                        continue;
+                                    }
+                                };
+                                let n = wm_guard.workspaces[wm_guard.active_workspace].len();
+                                if n > 0 {
+                                    let pane_width = (term_cols / n as u16).max(1);
+                                    let pane_idx =
+                                        (mouse.column / pane_width).min(n as u16 - 1) as usize;
+                                    let pane_left = pane_idx as u16 * pane_width;
+                                    // crossterm cols/rows are 0-based; SGR wants 1-based within pane.
+                                    let col = mouse.column.saturating_sub(pane_left) + 1;
+                                    let row = mouse.row; // workspace starts at row 1 → already 1-based in-pane
+                                    let seq = format!("\x1b[<{};{};{}M", scroll_code, col, row);
+                                    if let Some(window) = wm_guard.get_focused_window() {
+                                        let _ = window.pty_pane.send_bytes(seq.as_bytes()).await;
+                                    }
+                                }
                                 drop(wm_guard);
                                 continue;
                             }
+
+                            // Left-button press focuses panes; other button events ignored.
+                            if mouse.kind != "Down" || mouse.button != 0 {
+                                drop(wm_guard);
+                                continue;
+                            }
+
+                            if !in_workspace {
+                                drop(wm_guard);
+                                continue;
+                            }
+
                             let n = wm_guard.workspaces[wm_guard.active_workspace].len();
                             if n == 0 {
                                 drop(wm_guard);
