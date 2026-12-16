@@ -90,6 +90,28 @@ pub fn mem_used_total_mib() -> Option<(u64, u64)> {
     Some((used, total))
 }
 
+/// Recent system generation numbers, newest first (e.g. [169, 168, 167]).
+pub fn list_nixos_generations(limit: usize) -> Vec<u64> {
+    let dir = Path::new("/nix/var/nix/profiles");
+    let mut gens = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return gens;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        // Match system-N-link
+        let Some(rest) = name.strip_prefix("system-") else { continue };
+        let Some(num) = rest.strip_suffix("-link") else { continue };
+        if let Ok(n) = num.parse::<u64>() {
+            gens.push(n);
+        }
+    }
+    gens.sort_unstable_by(|a, b| b.cmp(a)); // newest first
+    gens.truncate(limit);
+    gens
+}
+
 /// NixOS system generation label, e.g. `gen 169`.
 pub fn get_nixos_generation() -> Option<String> {
     if Path::new("/etc/os-release").exists() {
@@ -152,5 +174,22 @@ mod tests {
         let (used, total) = mem_used_total_mib().expect("meminfo");
         assert!(total > 0);
         assert!(used <= total);
+    }
+
+    #[test]
+    fn list_nixos_generations_sorted() {
+        if !Path::new("/nix/var/nix/profiles").exists() {
+            return;
+        }
+        let gens = list_nixos_generations(5);
+        // Check sorted descending (newest first)
+        for window in gens.windows(2) {
+            assert!(window[0] >= window[1], "generations not sorted descending");
+        }
+        // Check uniqueness
+        let mut seen = std::collections::HashSet::new();
+        for &gen in &gens {
+            assert!(seen.insert(gen), "duplicate generation");
+        }
     }
 }

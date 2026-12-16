@@ -72,7 +72,7 @@ pub fn draw_status_bar(f: &mut Frame, area: Rect, theme: ThemeMode) {
 
 pub fn system_info_panel_rect(full: Rect) -> Rect {
     let width = 50u16.min(full.width.saturating_sub(4)).max(20);
-    let height = 9u16.min(full.height.saturating_sub(4)).max(7);
+    let height = 12u16.min(full.height.saturating_sub(4)).max(7);
     let x = full.x + (full.width.saturating_sub(width)) / 2;
     let y = full.y + (full.height.saturating_sub(height)) / 2;
     Rect { x, y, width, height }
@@ -102,14 +102,25 @@ pub fn draw_system_info(f: &mut Frame, full: Rect, theme: ThemeMode) {
     let nixos_gen = crate::sys::get_nixos_generation()
         .unwrap_or_else(|| "n/a".to_string());
 
-    let lines = vec![
+    let mut lines = vec![
         Line::raw(format!("Host: {}", hostname)).style(Theme::style_text(theme)),
         Line::raw(format!("Load: {}", loadavg)).style(Theme::style_text(theme)),
         Line::raw(format!("Memory: {}/{}M", mem_used, mem_total)).style(Theme::style_text(theme)),
         Line::raw(format!("NixOS: {}", nixos_gen)).style(Theme::style_text(theme)),
-        Line::raw("").style(Theme::style_text(theme)),
-        Line::raw("Esc / click outside to close").style(Theme::style_accent(theme)),
+        Line::raw("Generations:").style(Theme::style_text(theme)),
     ];
+
+    let generations = crate::sys::list_nixos_generations(5);
+    if generations.is_empty() {
+        lines.push(Line::raw("  (none)").style(Theme::style_text(theme)));
+    } else {
+        for gen in generations {
+            lines.push(Line::raw(format!("  {}", gen)).style(Theme::style_text(theme)));
+        }
+    }
+
+    lines.push(Line::raw("").style(Theme::style_text(theme)));
+    lines.push(Line::raw("Esc / click outside to close").style(Theme::style_accent(theme)));
 
     let paragraph = Paragraph::new(lines)
         .style(Theme::style_text(theme))
