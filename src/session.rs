@@ -59,3 +59,21 @@ pub fn load_session() -> Result<SavedSession> {
     let session = serde_json::from_str(&json)?;
     Ok(session)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_window_cwd_round_trip() {
+        let window = SavedWindow {
+            title: "bash".into(),
+            command: "/bin/bash".into(),
+            cwd: Some("/tmp".into()),
+        };
+        let json = serde_json::to_string(&window).unwrap();
+        let back: SavedWindow = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.cwd.as_deref(), Some("/tmp"));
+        assert_eq!(back.title, "bash");
+    }
+}

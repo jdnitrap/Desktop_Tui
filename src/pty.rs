@@ -17,12 +17,30 @@ pub struct PtyPane {
 }
 
 impl PtyPane {
+    pub fn child_pid(&self) -> Option<u32> {
+        self.child.lock().ok()?.as_ref()?.process_id()
+    }
+
+    pub fn current_cwd(&self) -> Option<String> {
+        let pid = self.child_pid()?;
+        let link = std::fs::read_link(format!("/proc/{}/cwd", pid)).ok()?;
+        Some(link.to_string_lossy().into_owned())
+    }
+
     pub async fn new() -> Result<Self> {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
         Self::new_with_command(&shell, &[]).await
     }
 
     pub async fn new_with_command(command: &str, args: &[String]) -> Result<Self> {
+        Self::new_with_command_in(command, args, None).await
+    }
+
+    pub async fn new_with_command_in(
+        command: &str,
+        args: &[String],
+        cwd: Option<&std::path::Path>,
+    ) -> Result<Self> {
         let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
 
         let pty_system = native_pty_system();
@@ -39,6 +57,11 @@ impl PtyPane {
         let mut cmd = CommandBuilder::new(command);
         for arg in args {
             cmd.arg(arg);
+        }
+        if let Some(dir) = cwd {
+            if dir.is_dir() {
+                cmd.cwd(dir);
+            }
         }
         let child = pty_pair.slave.spawn_command(cmd)?;
 

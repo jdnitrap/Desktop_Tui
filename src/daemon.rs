@@ -51,8 +51,10 @@ impl Daemon {
                     // Saved command is a single cmdline string; run via shell -c for restore.
                     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
                     let args = vec!["-c".to_string(), cmd.clone()];
+                    let cwd_path = window.cwd.as_ref().map(std::path::Path::new);
+                    let cwd = cwd_path.filter(|p| p.is_dir());
                     let _ = wm
-                        .spawn_window_command(&window.title, &shell, &args)
+                        .spawn_window_command_in(&window.title, &shell, &args, cwd)
                         .await;
                 }
             }
@@ -661,7 +663,7 @@ async fn save_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                 .map(|w| SavedWindow {
                     title: w.title.clone(),
                     command: w.command.clone(),
-                    cwd: None,
+                    cwd: w.pty_pane.current_cwd(),
                 })
                 .collect(),
         })

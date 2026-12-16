@@ -58,7 +58,17 @@ impl WindowManager {
         command: &str,
         args: &[String],
     ) -> Result<()> {
-        let pty_pane = PtyPane::new_with_command(command, args).await?;
+        self.spawn_window_command_in(title, command, args, None).await
+    }
+
+    pub async fn spawn_window_command_in(
+        &mut self,
+        title: &str,
+        command: &str,
+        args: &[String],
+        cwd: Option<&std::path::Path>,
+    ) -> Result<()> {
+        let pty_pane = PtyPane::new_with_command_in(command, args, cwd).await?;
         self.adopt_window(title, command, args, pty_pane);
         Ok(())
     }
