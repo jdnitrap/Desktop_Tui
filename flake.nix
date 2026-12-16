@@ -1,0 +1,80 @@
+{
+  description = "Desktop TUI - TTY desktop shell for NixOS";
+
+  inputs = {
+    nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
+    flake-utils.url = "github:numtide/flake-utils";
+  };
+
+  outputs = { self, nixpkgs, flake-utils }:
+    let
+      desktopTuiModule = { config, lib, pkgs, ... }:
+        let
+          cfg = config.programs.desktop-tui;
+        in
+        {
+          options.programs.desktop-tui = {
+            enable = lib.mkEnableOption "Desktop TUI - TTY desktop shell";
+
+            package = lib.mkOption {
+              type = lib.types.package;
+              default = self.packages.${pkgs.system}.default;
+              description = "The desktop-tui package to use";
+            };
+          };
+
+          config = lib.mkIf cfg.enable {
+            environment.systemPackages = [ cfg.package ];
+          };
+        };
+    in
+    flake-utils.lib.eachDefaultSystem (system:
+      let
+        pkgs = import nixpkgs {
+          inherit system;
+        };
+      in
+      {
+        devShells.default = pkgs.mkShell {
+          buildInputs = with pkgs; [
+            rustc
+            cargo
+            rust-analyzer
+            rustfmt
+            clippy
+            pkg-config
+            openssl
+          ];
+          RUST_BACKTRACE = "1";
+        };
+
+        packages.default = pkgs.rustPlatform.buildRustPackage rec {
+          pname = "desktop-tui";
+          version = "0.1.0";
+          src = self;
+          cargoLock.lockFile = ./Cargo.lock;
+
+          nativeBuildInputs = with pkgs; [
+            pkg-config
+          ];
+
+          buildInputs = with pkgs; [
+            openssl
+          ];
+
+          meta = {
+            description = "Full TTY desktop shell for NixOS with tiling windows, launcher, and system integration";
+            homepage = "https://github.com/nixos/desktop-tui";
+            license = pkgs.lib.licenses.mit;
+            maintainers = [ ];
+            platforms = pkgs.lib.platforms.linux;
+          };
+        };
+
+        packages.desktop-tui = self.packages.${system}.default;
+      }
+    ) // {
+      nixosModules.default = desktopTuiModule;
+      nixosModules.desktop-tui = desktopTuiModule;
+    };
+}

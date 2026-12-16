@@ -1,0 +1,176 @@
+use crate::terminal::{TerminalGrid, TerminalState};
+use anyhow::Result;
+use crossterm::event::KeyEvent;
+use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+use std::io::Write;
+use std::sync::{Arc, Mutex};
+use tokio::sync::mpsc;
+
+pub struct PtyPane {
+    tx: mpsc::UnboundedSender<Vec<u8>>,
+    terminal: Arc<Mutex<TerminalState>>,
+    child: Mutex<Option<Box<dyn portable_pty::Child + Send + Sync>>>,
+    dead: bool,
+    width: u16,
+    height: u16,
+}
+
+impl PtyPane {
+    pub async fn new() -> Result<Self> {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
+        Self::new_with_command(&shell, &[]).await
+    }
+
+    pub async fn new_with_command(command: &str, args: &[String]) -> Result<Self> {
+        let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
+
+        let pty_system = native_pty_system();
+        let cols = 80u16;
+        let rows = 24u16;
+        
+        let pty_pair = pty_system.openpty(PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        })?;
+
+        let mut cmd = CommandBuilder::new(command);
+        for arg in args {
+            cmd.arg(arg);
+        }
+        let child = pty_pair.slave.spawn_command(cmd)?;
+
+        let writer = Arc::new(Mutex::new(pty_pair.master.take_writer()?));
+        let writer_clone = writer.clone();
+
+        let terminal = Arc::new(Mutex::new(TerminalState::new(cols as usize, rows as usize)));
+        let terminal_clone = terminal.clone();
+
+        // Blocking PTY reads must not run on the tokio worker threads — that
+        // starves accept/IPC (symptoms: `ps` hangs after `launch`).
+        let master_reader = pty_pair.master.try_clone_reader()?;
+        tokio::task::spawn_blocking(move || {
+            use std::io::Read;
+            let mut reader = master_reader;
+            let mut buf = [0u8; 4096];
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if let Ok(mut term) = terminal_clone.lock() {
+                            for &byte in &buf[..n] {
+                                term.process_byte(byte);
+                            }
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        tokio::spawn(async move {
+            while let Some(data) = rx.recv().await {
+                let writer_clone = writer_clone.clone();
+                let data = data;
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Ok(mut w) = writer_clone.lock() {
+                        let _ = w.write_all(&data);
+                        let _ = w.flush();
+                    }
+                })
+                .await;
+            }
+        });
+
+        Ok(PtyPane {
+            tx,
+            terminal,
+            child: Mutex::new(Some(child)),
+            dead: false,
+            width: cols,
+            height: rows,
+        })
+    }
+
+    pub fn kill_child(&mut self) {
+        if let Ok(mut child) = self.child.lock() {
+            if let Some(mut child) = child.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+        self.dead = true;
+    }
+
+    pub async fn send_key(&self, key: KeyEvent) -> Result<()> {
+        use crossterm::event::KeyCode;
+
+        let bytes = match key.code {
+            KeyCode::Char(c) => {
+                let mut s = String::new();
+                s.push(c);
+                s.into_bytes()
+            }
+            KeyCode::Enter => b"\r".to_vec(),
+            KeyCode::Tab => b"\t".to_vec(),
+            KeyCode::Backspace => b"\x08".to_vec(),
+            KeyCode::Esc => b"\x1b".to_vec(),
+            KeyCode::Up => b"\x1b[A".to_vec(),
+            KeyCode::Down => b"\x1b[B".to_vec(),
+            KeyCode::Right => b"\x1b[C".to_vec(),
+            KeyCode::Left => b"\x1b[D".to_vec(),
+            KeyCode::Home => b"\x1b[H".to_vec(),
+            KeyCode::End => b"\x1b[F".to_vec(),
+            KeyCode::PageUp => b"\x1b[5~".to_vec(),
+            KeyCode::PageDown => b"\x1b[6~".to_vec(),
+            _ => return Ok(()),
+        };
+
+        self.tx.send(bytes)?;
+        Ok(())
+    }
+
+    pub async fn run_command(&self, cmd: &str) -> Result<()> {
+        let command = format!("{}\r", cmd);
+        self.tx.send(command.into_bytes())?;
+        Ok(())
+    }
+
+    pub async fn update(&mut self) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn resize(&mut self, cols: u16, rows: u16) -> Result<()> {
+        self.width = cols;
+        self.height = rows;
+        if let Ok(mut terminal) = self.terminal.lock() {
+            terminal.resize(cols as usize, rows as usize);
+        }
+        Ok(())
+    }
+
+    pub fn get_grid(&self) -> Option<TerminalGrid> {
+        self.terminal.lock().ok().map(|t| t.get_grid())
+    }
+
+    pub fn get_screen_buffer(&self) -> Option<String> {
+        self.get_grid().map(|g| {
+            g.rows
+                .iter()
+                .map(|row| row.iter().map(|c| c.c).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+    }
+
+    pub fn is_dead(&self) -> bool {
+        self.dead
+    }
+}
+
+impl Drop for PtyPane {
+    fn drop(&mut self) {
+        self.kill_child();
+    }
+}

@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Desktop_TUI — Ember Atelier mockup</title>
+  <style>
+    @font-face {
+      font-family: "Cell Mono";
+      font-weight: 400;
+      src: local("DejaVu Sans Mono"), local("ui-monospace"), local("monospace");
+    }
+
+    :root, [data-theme="night"] {
+      --bg-deep: #050505;
+      --bg: #0a0a0a;
+      --bg-raised: #121212;
+      --bg-hover: #1a1612;
+      --bg-active: #241c14;
+      --border: #3a3028;
+      --line: #4a4034;
+      --line-strong: #c9a06a;
+      --fg: #e8e0d4;
+      --fg-strong: #fff8f0;
+      --fg-muted: #b8a898;
+      --fg-faint: #7a6e62;
+      --accent: #e8a85a;
+      --accent-strong: #f5c878;
+      --accent-fill: #d4893a;
+      --on-accent: #0a0a0a;
+      --green: #8fbf7a;
+      --yellow: #f0c870;
+      --red: #e8786a;
+      --scrim: rgba(0, 0, 0, 0.72);
+      --ember: radial-gradient(ellipse 70% 40% at 50% 100%, rgba(212, 137, 58, 0.14), transparent 55%);
+    }
+
+    [data-theme="print"] {
+      --bg-deep: #e8dcc8;
+      --bg: #f6efe3;
+      --bg-raised: #fbf6ee;
+      --bg-hover: #ebe0d0;
+      --bg-active: #e0d0bc;
+      --border: #c9b8a0;
+      --line: #a89078;
+      --line-strong: #6e5644;
+      --fg: #2a221c;
+      --fg-strong: #140e0a;
+      --fg-muted: #5a4a3c;
+      --fg-faint: #7a6a58;
+      --accent: #b85c38;
+      --accent-strong: #8f4028;
+      --accent-fill: #b85c38;
+      --on-accent: #fff8f0;
+      --green: #3d6b38;
+      --yellow: #8a6200;
+      --red: #a83228;
+      --scrim: rgba(60, 58, 44, 0.45);
+      --ember: none;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg-deep);
+      color: var(--fg);
+      font: 14px/17px "Cell Mono", "DejaVu Sans Mono", ui-monospace, monospace;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      transition: background 160ms ease, color 160ms ease;
+    }
+
+    .stage {
+      width: min(960px, 100%);
+      display: grid;
+      gap: 16px;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .controls h1 {
+      margin: 0;
+      font-size: 14px;
+      color: var(--fg-strong);
+      font-weight: 700;
+    }
+    .controls h1 span { color: var(--accent); }
+
+    .btn {
+      border: 1px solid var(--line-strong);
+      background: var(--bg-raised);
+      color: var(--fg-strong);
+      font: inherit;
+      padding: 6px 12px;
+      cursor: pointer;
+    }
+    .btn:hover { background: var(--bg-hover); }
+    .btn.primary {
+      background: var(--accent);
+      color: var(--on-accent);
+      border-color: var(--accent-strong);
+      font-weight: 700;
+    }
+
+    .hint { color: var(--fg-faint); font-size: 12px; }
+
+    /* The "monitor" — full DE chrome */
+    .tty {
+      position: relative;
+      background: var(--bg);
+      background-image: var(--ember);
+      border: 1px solid var(--border);
+      box-shadow: 0 0 0 1px var(--bg-deep), 0 24px 60px rgba(0,0,0,0.45);
+      aspect-ratio: 16 / 10;
+      display: grid;
+      grid-template-rows: 17px 1fr 17px;
+      overflow: hidden;
+    }
+
+    .bar {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 1ch;
+      padding: 0 1ch;
+      background: var(--bg-raised);
+      border-bottom: 1px solid var(--border);
+      color: var(--fg-muted);
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    .bar .brand { color: var(--accent); font-weight: 700; }
+    .bar .host { color: var(--fg-strong); }
+    .bar .ok { color: var(--green); }
+    .bar .warn { color: var(--yellow); }
+    .bar .right { justify-self: end; }
+    .bar .left { justify-self: start; }
+    .bar .mid { justify-self: center; color: var(--fg-faint); }
+
+    .workspace {
+      position: relative;
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      grid-template-rows: 1fr 1fr;
+      gap: 0;
+      min-height: 0;
+    }
+
+    .win {
+      border-right: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      display: grid;
+      grid-template-rows: 17px 1fr;
+      min-height: 0;
+      background: var(--bg);
+    }
+    .win:nth-child(2n) { border-right: none; }
+    .win:nth-child(n+3) { border-bottom: none; }
+    .win.focused { outline: 1px solid var(--accent); outline-offset: -1px; z-index: 1; }
+
+    .title {
+      display: flex;
+      align-items: center;
+      gap: 1ch;
+      padding: 0 1ch;
+      background: var(--bg-raised);
+      border-bottom: 1px solid var(--border);
+      color: var(--fg-muted);
+    }
+    .win.focused .title { color: var(--fg-strong); }
+    .win.focused .title .dot { color: var(--accent); }
+    .title .dot { color: var(--fg-faint); }
+    .title .name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+    .title .btns { color: var(--fg-faint); }
+
+    .body {
+      padding: 0.5ch 1ch;
+      color: var(--fg);
+      overflow: hidden;
+      white-space: pre;
+      line-height: 17px;
+    }
+    .body .prompt { color: var(--accent); font-weight: 700; }
+    .body .muted { color: var(--fg-muted); }
+    .body .faint { color: var(--fg-faint); }
+    .body .err { color: var(--red); }
+    .body .ok { color: var(--green); }
+    .cursor {
+      display: inline-block;
+      width: 1ch;
+      background: var(--accent);
+      color: var(--on-accent);
+      animation: blink 1s step-end infinite;
+    }
+    @keyframes blink { 50% { opacity: 0; } }
+
+    .dock {
+      display: flex;
+      align-items: center;
+      gap: 1.5ch;
+      padding: 0 1ch;
+      background: var(--bg-raised);
+      border-top: 1px solid var(--border);
+      color: var(--fg-muted);
+    }
+    .dock .ws { color: var(--fg-faint); }
+    .dock .ws .on { color: var(--accent); font-weight: 700; }
+    .dock .apps { display: flex; gap: 1.5ch; }
+    .dock .apps b { color: var(--fg-strong); font-weight: 400; }
+    .dock .hintk { margin-left: auto; color: var(--fg-faint); }
+
+    /* Launcher overlay */
+    .launcher {
+      position: absolute;
+      inset: 0;
+      background: var(--scrim);
+      display: none;
+      place-items: start center;
+      padding-top: 18%;
+      z-index: 5;
+    }
+    .launcher.open { display: grid; }
+    .palette {
+      width: min(520px, 86%);
+      background: var(--bg-raised);
+      border: 1px solid var(--line-strong);
+      box-shadow: 0 0 24px rgba(232, 168, 90, 0.12);
+    }
+    .palette .q {
+      display: flex;
+      gap: 1ch;
+      padding: 0.6ch 1ch;
+      border-bottom: 1px solid var(--border);
+      color: var(--fg-strong);
+    }
+    .palette .q .mark { color: var(--accent); font-weight: 700; }
+    .palette .q input {
+      flex: 1;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: var(--fg-strong);
+      font: inherit;
+      caret-color: var(--accent);
+    }
+    .palette ul { list-style: none; margin: 0; padding: 0.4ch 0; }
+    .palette li {
+      display: grid;
+      grid-template-columns: 2ch 1fr auto;
+      gap: 1ch;
+      padding: 0.35ch 1ch;
+      color: var(--fg);
+    }
+    .palette li.sel {
+      background: var(--bg-active);
+      color: var(--fg-strong);
+    }
+    .palette li.sel .ico { color: var(--accent); }
+    .palette .ico { color: var(--fg-faint); }
+    .palette .path { color: var(--fg-faint); }
+
+    .notif {
+      position: absolute;
+      top: 28px;
+      right: 12px;
+      width: 280px;
+      background: var(--bg-raised);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--accent);
+      padding: 0.6ch 1ch;
+      z-index: 4;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+    }
+    .notif .t { color: var(--fg-strong); }
+    .notif .d { color: var(--fg-muted); margin-top: 0.3ch; }
+
+    .legend {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 10px;
+      color: var(--fg-muted);
+      font-size: 12px;
+    }
+    .legend code {
+      color: var(--accent);
+      background: var(--bg-raised);
+      padding: 0 0.4ch;
+      border: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body data-theme="night">
+  <div class="stage">
+    <div class="controls">
+      <h1><span>◇</span> Desktop_TUI — full DE mockup</h1>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <span class="hint" id="modeLabel">theme: night</span>
+        <button class="btn primary" type="button" id="toggle">t · toggle Night / Print</button>
+        <button class="btn" type="button" id="launcherBtn">/ · launcher</button>
+      </div>
+    </div>
+
+    <div class="tty" id="tty" aria-label="Desktop TUI mockup">
+      <div class="bar">
+        <div class="left">
+          <span class="brand">◇ desktop-tui</span>
+          <span> · </span>
+          <span class="host">zenbook</span>
+          <span> · gen </span>
+          <span class="ok">42</span>
+        </div>
+        <div class="mid">ws 1 · tiling</div>
+        <div class="right">
+          <span class="ok">cpu 12%</span>
+          <span> · </span>
+          <span class="warn">mem 61%</span>
+          <span> · </span>
+          <span>21:42</span>
+        </div>
+      </div>
+
+      <div class="workspace">
+        <div class="win focused">
+          <div class="title">
+            <span class="dot">●</span>
+            <span class="name">shell · ~/Sync Obsidian/github-projects/Desktop_Tui</span>
+            <span class="btns">[─][□][×]</span>
+          </div>
+          <div class="body"><span class="prompt">❯</span> nix develop -c cargo run
+<span class="muted">info:</span> starting desktop shell on tty1
+<span class="ok">ok</span>   theme=night  mark=◇
+<span class="faint">hint</span>  / launcher · t theme · ? keymap
+<span class="prompt">❯</span> <span class="cursor"> </span></div>
+        </div>
+
+        <div class="win">
+          <div class="title">
+            <span class="dot">○</span>
+            <span class="name">helix · VISION.md</span>
+            <span class="btns">[─][□][×]</span>
+          </div>
+          <div class="body"><span class="faint"> 1</span> <span class="ok">#</span> Desktop_TUI
+<span class="faint"> 2</span>
+<span class="faint"> 3</span> Full TTY desktop for NixOS.
+<span class="faint"> 4</span> Ember Atelier chrome.
+<span class="faint"> 5</span> <span class="muted">-- INSERT --</span></div>
+        </div>
+
+        <div class="win">
+          <div class="title">
+            <span class="dot">○</span>
+            <span class="name">btop</span>
+            <span class="btns">[─][□][×]</span>
+          </div>
+          <div class="body"><span class="muted">CPU</span>  <span class="ok">████░░░░</span> 12%
+<span class="muted">MEM</span>  <span class="warn">██████░░</span> 61%
+<span class="muted">NET</span>  ↓ 1.2M  ↑ 180K
+<span class="faint">nixos gen 42 · 14d up</span></div>
+        </div>
+
+        <div class="win">
+          <div class="title">
+            <span class="dot">○</span>
+            <span class="name">yazi · ~/</span>
+            <span class="btns">[─][□][×]</span>
+          </div>
+          <div class="body"><span class="accent" style="color:var(--accent)">📁</span> Documents
+<span class="accent" style="color:var(--accent)">📁</span> github-projects
+  <span class="ok">▸</span> Desktop_Tui
+  <span class="faint">  flake-management</span>
+<span class="muted">📄</span> notes.md</div>
+        </div>
+
+        <div class="notif">
+          <div class="t">◇ nixos-rebuild</div>
+          <div class="d">generation 42 activated · 2m ago</div>
+        </div>
+
+        <div class="launcher" id="launcher">
+          <div class="palette">
+            <div class="q">
+              <span class="mark">◇</span>
+              <input value="hel" readonly aria-label="launcher query" />
+            </div>
+            <ul>
+              <li class="sel"><span class="ico">▸</span><span>helix</span><span class="path">/run/current-system/sw/bin</span></li>
+              <li><span class="ico"> </span><span>helix-gpt</span><span class="path">~/.local/bin</span></li>
+              <li><span class="ico"> </span><span>hostname</span><span class="path">/run/current-system/sw/bin</span></li>
+              <li><span class="ico"> </span><span>htop</span><span class="path">/run/current-system/sw/bin</span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="dock">
+        <span class="ws"><span class="on">[1]</span> [2] [3] [4]</span>
+        <span class="apps">
+          <b>shell</b> helix btop yazi
+        </span>
+        <span class="hintk">/? · t theme · Super+Enter term</span>
+      </div>
+    </div>
+
+    <div class="legend">
+      <div><code>top bar</code> brand ◇, host, NixOS gen, sys probes, clock</div>
+      <div><code>workspace</code> tiled PTY windows (shell, editor, monitors, files)</div>
+      <div><code>dock</code> workspaces + open apps + key hints</div>
+      <div><code>/</code> fuzzy launcher · <code>t</code> Night ↔ Print · toast notifications</div>
+    </div>
+  </div>
+
+  <script>
+    const root = document.body;
+    const label = document.getElementById("modeLabel");
+    const launcher = document.getElementById("launcher");
+
+    function setTheme(mode) {
+      root.dataset.theme = mode;
+      label.textContent = "theme: " + mode;
+    }
+
+    document.getElementById("toggle").addEventListener("click", () => {
+      setTheme(root.dataset.theme === "night" ? "print" : "night");
+    });
+    document.getElementById("launcherBtn").addEventListener("click", () => {
+      launcher.classList.toggle("open");
+    });
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "t" && !e.metaKey && !e.ctrlKey && e.target.tagName !== "INPUT") {
+        setTheme(root.dataset.theme === "night" ? "print" : "night");
+      }
+      if (e.key === "/" && e.target.tagName !== "INPUT") {
+        e.preventDefault();
+        launcher.classList.add("open");
+      }
+      if (e.key === "Escape") launcher.classList.remove("open");
+    });
+  </script>
+</body>
+</html>

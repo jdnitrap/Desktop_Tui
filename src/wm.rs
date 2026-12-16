@@ -1,0 +1,218 @@
+use crate::pty::PtyPane;
+use anyhow::Result;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitDirection {
+    Horizontal,
+    Vertical,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TileLayout {
+    Single,
+    VSplit,
+    HSplit,
+}
+
+pub struct ManagedWindow {
+    pub id: String,
+    pub title: String,
+    pub command: String,
+    pub pty_pane: PtyPane,
+    pub focused: bool,
+}
+
+pub struct WindowManager {
+    pub workspaces: Vec<Vec<ManagedWindow>>,
+    pub active_workspace: usize,
+    pub layout: TileLayout,
+}
+
+impl WindowManager {
+    pub fn new() -> Self {
+        let mut workspaces = Vec::new();
+        for _ in 0..4 {
+            workspaces.push(Vec::new());
+        }
+
+        WindowManager {
+            workspaces,
+            active_workspace: 0,
+            layout: TileLayout::Single,
+        }
+    }
+
+    pub async fn spawn_window(&mut self, title: &str) -> Result<()> {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
+        self.spawn_window_command(title, &shell, &[]).await
+    }
+
+    pub async fn spawn_window_command(
+        &mut self,
+        title: &str,
+        command: &str,
+        args: &[String],
+    ) -> Result<()> {
+        let pty_pane = PtyPane::new_with_command(command, args).await?;
+        let id = Uuid::new_v4().to_string();
+
+        let windows = &mut self.workspaces[self.active_workspace];
+
+        for w in windows.iter_mut() {
+            w.focused = false;
+        }
+
+        let cmdline = if args.is_empty() {
+            command.to_string()
+        } else {
+            format!("{} {}", command, args.join(" "))
+        };
+
+        let window = ManagedWindow {
+            id,
+            title: if title.is_empty() {
+                cmdline.clone()
+            } else {
+                title.to_string()
+            },
+            command: cmdline,
+            pty_pane,
+            focused: true,
+        };
+
+        windows.push(window);
+        self.update_layout();
+
+        Ok(())
+    }
+
+    pub fn close_focused(&mut self) {
+        let windows = &mut self.workspaces[self.active_workspace];
+        if windows.is_empty() {
+            return;
+        }
+
+        if let Some(focused_idx) = windows.iter().position(|w| w.focused) {
+            windows.remove(focused_idx);
+
+            if !windows.is_empty() {
+                let new_idx = focused_idx.min(windows.len() - 1);
+                for (i, w) in windows.iter_mut().enumerate() {
+                    w.focused = i == new_idx;
+                }
+            }
+        }
+
+        self.update_layout();
+    }
+
+    pub fn focus_next(&mut self) {
+        let windows = &mut self.workspaces[self.active_workspace];
+        if windows.is_empty() {
+            return;
+        }
+
+        if let Some(focused_idx) = windows.iter().position(|w| w.focused) {
+            windows[focused_idx].focused = false;
+            let next_idx = (focused_idx + 1) % windows.len();
+            windows[next_idx].focused = true;
+        }
+    }
+
+    pub fn focus_prev(&mut self) {
+        let windows = &mut self.workspaces[self.active_workspace];
+        if windows.is_empty() {
+            return;
+        }
+
+        if let Some(focused_idx) = windows.iter().position(|w| w.focused) {
+            windows[focused_idx].focused = false;
+            let prev_idx = if focused_idx == 0 {
+                windows.len() - 1
+            } else {
+                focused_idx - 1
+            };
+            windows[prev_idx].focused = true;
+        }
+    }
+
+    pub fn switch_workspace(&mut self, ws: usize) {
+        if ws < self.workspaces.len() {
+            self.active_workspace = ws;
+            self.update_layout();
+        }
+    }
+
+    pub fn get_focused_window(&mut self) -> Option<&mut ManagedWindow> {
+        self.workspaces[self.active_workspace]
+            .iter_mut()
+            .find(|w| w.focused)
+    }
+
+    pub fn get_window_areas(&self, total_area: (u16, u16)) -> Vec<(u16, u16, u16, u16)> {
+        let (width, height) = total_area;
+        let windows = &self.workspaces[self.active_workspace];
+
+        match self.layout {
+            TileLayout::Single if !windows.is_empty() => {
+                vec![(0, 0, width, height)]
+            }
+            TileLayout::VSplit if windows.len() >= 2 => {
+                let half_width = width / 2;
+                vec![
+                    (0, 0, half_width, height),
+                    (half_width, 0, width - half_width, height),
+                ]
+            }
+            TileLayout::HSplit if windows.len() >= 2 => {
+                let half_height = height / 2;
+                vec![
+                    (0, 0, width, half_height),
+                    (0, half_height, width, height - half_height),
+                ]
+            }
+            _ => {
+                (0..windows.len())
+                    .map(|_| (0, 0, 1, 1))
+                    .collect()
+            }
+        }
+    }
+
+    fn update_layout(&mut self) {
+        let len = self.workspaces[self.active_workspace].len();
+        match len {
+            0 | 1 => self.layout = TileLayout::Single,
+            2 => self.layout = TileLayout::VSplit,
+            _ => self.layout = TileLayout::HSplit,
+        }
+    }
+
+    pub fn focus_window(&mut self, idx: usize) {
+        let windows = &mut self.workspaces[self.active_workspace];
+        for (i, w) in windows.iter_mut().enumerate() {
+            w.focused = i == idx;
+        }
+    }
+
+    pub fn clear_all_windows(&mut self) {
+        for ws in &mut self.workspaces {
+            for window in ws.iter_mut() {
+                window.pty_pane.kill_child();
+            }
+            ws.clear();
+        }
+    }
+
+    pub fn cycle_layout(&mut self) {
+        if self.workspaces[self.active_workspace].len() <= 1 {
+            return;
+        }
+        self.layout = match self.layout {
+            TileLayout::Single => TileLayout::VSplit,
+            TileLayout::VSplit => TileLayout::HSplit,
+            TileLayout::HSplit => TileLayout::Single,
+        };
+    }
+}

@@ -1,0 +1,300 @@
+mod app;
+mod client;
+mod config;
+mod daemon;
+mod ipc;
+mod pty;
+mod session;
+mod sys;
+mod theme;
+mod ui;
+mod wm;
+mod terminal;
+
+use anyhow::Result;
+use std::env;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let args: Vec<String> = env::args().collect();
+
+    match args.get(1).map(|s| s.as_str()) {
+        Some("daemon") => {
+            daemon_command().await?;
+        }
+        Some("attach") => {
+            let mut client = client::Client::new().await?;
+            client.run().await?;
+        }
+        Some("kill") => {
+            kill_command().await?;
+        }
+        Some("ps") => {
+            ps_command().await?;
+        }
+        Some("dump-grid") => {
+            dump_grid_command().await?;
+        }
+        Some("launch") => {
+            if args.len() < 3 {
+                eprintln!("usage: desktop-tui launch <command> [args...]");
+                std::process::exit(2);
+            }
+            launch_command(args[2..].to_vec()).await?;
+        }
+        _ => {
+            ensure_daemon_process().await?;
+            let mut client = client::Client::new().await?;
+            client.run().await?;
+        }
+    }
+
+    Ok(())
+}
+
+/// Start `desktop-tui daemon` as a separate process if the socket is missing.
+async fn ensure_daemon_process() -> Result<()> {
+    if daemon::is_daemon_running() {
+        return Ok(());
+    }
+
+    let exe = env::current_exe()?;
+    std::process::Command::new(exe)
+        .arg("daemon")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+
+    let socket_path = daemon::socket_path()?;
+    for _ in 0..50 {
+        if socket_path.exists() {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    anyhow::bail!("timed out waiting for desktop-tui daemon socket");
+}
+
+async fn daemon_command() -> Result<()> {
+    let daemon = daemon::Daemon::new().await?;
+    daemon.run().await?;
+    Ok(())
+}
+
+async fn ps_command() -> Result<()> {
+    let socket_path = daemon::socket_path()?;
+
+    if !socket_path.exists() {
+        eprintln!("Daemon not running");
+        std::process::exit(1);
+    }
+
+    let socket = match UnixStream::connect(&socket_path).await {
+        Ok(s) => s,
+        Err(_) => {
+            eprintln!("Could not connect to daemon");
+            std::process::exit(1);
+        }
+    };
+
+    let (reader, mut writer) = socket.into_split();
+    let mut reader = BufReader::new(reader);
+
+    let mut line = String::new();
+    reader.read_line(&mut line).await?; // Attached
+
+    let msg = ipc::ClientMessage::QueryPs;
+    let mut json = serde_json::to_string(&msg)?;
+    json.push('\n');
+    writer.write_all(json.as_bytes()).await?;
+    writer.flush().await?;
+
+    line.clear();
+    reader.read_line(&mut line).await?;
+
+    if let Ok(ipc::DaemonMessage::PsResponse(entries)) = serde_json::from_str::<ipc::DaemonMessage>(&line) {
+        if entries.is_empty() {
+            println!("No windows running");
+        } else {
+            println!("Workspace | Title                            | Focused");
+            println!("-----------|----------------------------------|--------");
+            for entry in entries {
+                let focus_mark = if entry.focused { "✓" } else { " " };
+                let title = if entry.title.len() > 32 {
+                    format!("{}...", &entry.title[..29])
+                } else {
+                    entry.title.clone()
+                };
+                println!("    {}     | {:<32} | {}",
+                    entry.workspace_idx,
+                    title,
+                    focus_mark
+                );
+            }
+        }
+        Ok(())
+    } else {
+        eprintln!("Invalid response from daemon");
+        std::process::exit(1);
+    }
+}
+
+async fn kill_command() -> Result<()> {
+    let socket_path = daemon::socket_path()?;
+
+    if !socket_path.exists() {
+        println!("Daemon not running");
+        return Ok(());
+    }
+
+    match UnixStream::connect(&socket_path).await {
+        Ok(socket) => {
+            let (reader, mut writer) = socket.into_split();
+            let mut reader = BufReader::new(reader);
+
+            // Drain greeting: Attached
+            let mut line = String::new();
+            let _ = reader.read_line(&mut line).await;
+
+            let msg = ipc::ClientMessage::Shutdown;
+            let mut json = serde_json::to_string(&msg)?;
+            json.push('\n');
+            writer.write_all(json.as_bytes()).await?;
+            writer.flush().await?;
+        }
+        Err(_) => {
+            // Stale socket
+            let _ = std::fs::remove_file(&socket_path);
+            println!("Removed stale socket (daemon was not reachable)");
+            return Ok(());
+        }
+    }
+
+    for _ in 0..40 {
+        let sock_gone = !socket_path.exists();
+        let proc_gone = !daemon_process_running();
+        if sock_gone && proc_gone {
+            println!("Daemon killed");
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+
+    if socket_path.exists() {
+        let _ = std::fs::remove_file(&socket_path);
+    }
+
+    if daemon_process_running() {
+        anyhow::bail!("daemon did not exit after Shutdown (process still running)");
+    }
+
+    println!("Daemon killed");
+    Ok(())
+}
+
+fn daemon_process_running() -> bool {
+    let output = std::process::Command::new("pgrep")
+        .args(["-f", "desktop-tui daemon"])
+        .output();
+    matches!(output, Ok(o) if !o.stdout.is_empty())
+}
+
+async fn launch_command(cmd_args: Vec<String>) -> Result<()> {
+    ensure_daemon_process().await?;
+
+    let socket_path = daemon::socket_path()?;
+    let socket = UnixStream::connect(&socket_path).await?;
+    let (reader, mut writer) = socket.into_split();
+    let mut reader = BufReader::new(reader);
+
+    // Drain greeting: Attached
+    let mut line = String::new();
+    reader.read_line(&mut line).await?;
+
+    let command = cmd_args[0].clone();
+    let args = cmd_args[1..].to_vec();
+    let msg = ipc::ClientMessage::Launch {
+        command: command.clone(),
+        args: args.clone(),
+    };
+    let mut json = serde_json::to_string(&msg)?;
+    json.push('\n');
+    writer.write_all(json.as_bytes()).await?;
+    writer.flush().await?;
+
+    line.clear();
+    reader.read_line(&mut line).await?;
+
+    match serde_json::from_str::<ipc::DaemonMessage>(&line) {
+        Ok(ipc::DaemonMessage::PsResponse(entries)) => {
+            if entries.is_empty() {
+                anyhow::bail!("launch acknowledged but ps list is empty");
+            }
+            let label = if args.is_empty() {
+                command
+            } else {
+                format!("{} {}", command, args.join(" "))
+            };
+            println!("Launched: {} ({} window(s))", label, entries.len());
+            for entry in entries {
+                let focus = if entry.focused { "*" } else { " " };
+                println!(
+                    "  [{}] ws{} {} {}",
+                    focus, entry.workspace_idx, entry.window_id, entry.title
+                );
+            }
+            Ok(())
+        }
+        Ok(ipc::DaemonMessage::Error(e)) => anyhow::bail!("launch failed: {}", e),
+        Ok(other) => anyhow::bail!("unexpected daemon reply: {:?}", other),
+        Err(e) => anyhow::bail!("invalid daemon reply: {} ({:?})", line.trim(), e),
+    }
+}
+
+async fn dump_grid_command() -> Result<()> {
+    let socket_path = daemon::socket_path()?;
+
+    if !socket_path.exists() {
+        eprintln!("Daemon not running");
+        std::process::exit(1);
+    }
+
+    let socket = match UnixStream::connect(&socket_path).await {
+        Ok(s) => s,
+        Err(_) => {
+            eprintln!("Could not connect to daemon");
+            std::process::exit(1);
+        }
+    };
+
+    let (reader, mut writer) = socket.into_split();
+    let mut reader = BufReader::new(reader);
+
+    let mut line = String::new();
+    reader.read_line(&mut line).await?; // Attached
+
+    let msg = ipc::ClientMessage::DumpGrid;
+    let mut json = serde_json::to_string(&msg)?;
+    json.push('\n');
+    writer.write_all(json.as_bytes()).await?;
+    writer.flush().await?;
+
+    line.clear();
+    reader.read_line(&mut line).await?;
+
+    if let Ok(ipc::DaemonMessage::GridDump(cells)) = serde_json::from_str::<ipc::DaemonMessage>(&line) {
+        if cells.is_empty() {
+            std::process::exit(1);
+        }
+        for cell in cells {
+            println!("{}", serde_json::to_string(&cell)?);
+        }
+        Ok(())
+    } else {
+        eprintln!("Invalid dump-grid response");
+        std::process::exit(1);
+    }
+}

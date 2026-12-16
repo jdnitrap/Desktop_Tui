@@ -1,0 +1,692 @@
+use crate::daemon::socket_path;
+use crate::ipc::{ClientMessage, DaemonMessage, DaemonState, SerializedKeyEvent, SerializedMouseEvent};
+use crate::theme::ThemeMode;
+use crate::ui::{self, AppMode};
+use anyhow::Result;
+use crossterm::{
+    event::{self, DisableMouseCapture, EnableMouseCapture, Event},
+    execute,
+    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use ratatui::prelude::*;
+use std::io;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+use tokio::sync::mpsc;
+
+pub struct Client {
+    tx: mpsc::UnboundedSender<Vec<u8>>,
+    state: Arc<Mutex<DaemonState>>,
+    running: bool,
+    mode: AppMode,
+    launcher_input: String,
+    launcher_matches: Vec<crate::config::App>,
+    launcher_selected: usize,
+    all_apps: Vec<crate::config::App>,
+    prefix_active: bool,
+    switcher_selected: usize,
+}
+
+impl Client {
+    pub async fn new() -> Result<Self> {
+        let socket_path = socket_path()?;
+        let socket = UnixStream::connect(&socket_path).await?;
+
+        let (reader, writer) = socket.into_split();
+        let mut reader = BufReader::new(reader);
+        let writer = Arc::new(tokio::sync::Mutex::new(writer));
+        let writer_clone = writer.clone();
+
+        // Greeting is Attached only; request Sync for initial StateUpdate.
+        let mut line = String::new();
+        reader.read_line(&mut line).await?;
+        let _attached: DaemonMessage = serde_json::from_str(&line)?;
+
+        {
+            let mut w = writer.lock().await;
+            let mut sync = serde_json::to_string(&ClientMessage::Sync)?;
+            sync.push('\n');
+            w.write_all(sync.as_bytes()).await?;
+            w.flush().await?;
+        }
+
+        line.clear();
+        reader.read_line(&mut line).await?;
+        let DaemonMessage::StateUpdate(state) = serde_json::from_str::<DaemonMessage>(&line)? else {
+            anyhow::bail!("Expected StateUpdate after Sync");
+        };
+
+        let state = Arc::new(Mutex::new(state));
+        let state_clone = state.clone();
+
+        // Spawn reader task
+        tokio::spawn(async move {
+            let mut reader = reader;
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line).await {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        if let Ok(DaemonMessage::StateUpdate(new_state)) = serde_json::from_str::<DaemonMessage>(&line) {
+                            if let Ok(mut s) = state_clone.lock() {
+                                *s = new_state;
+                            }
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let (tx, rx): (mpsc::UnboundedSender<Vec<u8>>, _) = mpsc::unbounded_channel();
+
+        // Spawn writer task
+        tokio::spawn(async move {
+            let mut rx = rx;
+            while let Some(data) = rx.recv().await {
+                let mut w = writer_clone.lock().await;
+                let _ = w.write_all(&data).await;
+                let _ = w.flush().await;
+            }
+        });
+
+        let all_apps = crate::config::Config::discover_apps().unwrap_or_default();
+
+        Ok(Client {
+            tx,
+            state,
+            running: true,
+            mode: AppMode::Normal,
+            launcher_input: String::new(),
+            launcher_matches: all_apps.clone(),
+            launcher_selected: 0,
+            all_apps,
+            prefix_active: false,
+            switcher_selected: 0,
+        })
+    }
+
+    pub async fn run(&mut self) -> Result<()> {
+        enable_raw_mode()?;
+        let mut stdout = io::stdout();
+        execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
+
+        let backend = CrosstermBackend::new(stdout);
+        let mut terminal = Terminal::new(backend)?;
+
+        let result = self.event_loop(&mut terminal).await;
+
+        disable_raw_mode()?;
+        execute!(terminal.backend_mut(), LeaveAlternateScreen, DisableMouseCapture)?;
+        terminal.show_cursor()?;
+
+        result
+    }
+
+    async fn event_loop<B: Backend>(&mut self, terminal: &mut Terminal<B>) -> Result<()> {
+        loop {
+            terminal.draw(|f| self.draw(f))?;
+
+            if !self.running {
+                break;
+            }
+
+            if event::poll(Duration::from_millis(100))? {
+                match event::read()? {
+                    Event::Key(key) => {
+                        self.handle_key(key).await?;
+                    }
+                    Event::Mouse(mouse) => {
+                        self.handle_mouse(mouse).await?;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    async fn handle_key(&mut self, key: crossterm::event::KeyEvent) -> Result<()> {
+        use crossterm::event::KeyCode;
+
+        if self.prefix_active {
+            return self.handle_prefix_key(key).await;
+        }
+
+        match self.mode {
+            AppMode::Launcher => self.handle_launcher_key(key).await?,
+            AppMode::ConfirmExit => self.handle_exit_key(key).await?,
+            AppMode::Prefix => self.handle_prefix_key(key).await?,
+            AppMode::Switcher => self.handle_switcher_key(key).await?,
+            AppMode::Normal => {
+                if key.code == KeyCode::Tab && key.modifiers.contains(crossterm::event::KeyModifiers::ALT) {
+                    self.mode = AppMode::Switcher;
+                    self.switcher_selected = 0;
+                    return Ok(());
+                }
+
+                if key.code == KeyCode::Char(' ') && key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) {
+                    self.prefix_active = true;
+                    return Ok(());
+                }
+
+                if key.code == KeyCode::Char('/') {
+                    self.mode = AppMode::Launcher;
+                    self.launcher_input.clear();
+                    self.launcher_selected = 0;
+                    self.launcher_matches = self.all_apps.clone();
+                    return Ok(());
+                }
+
+                if key.code == KeyCode::Char('c') && key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) {
+                    self.mode = AppMode::ConfirmExit;
+                    return Ok(());
+                }
+
+                if key.code == KeyCode::Char('d') && key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) {
+                    let msg = ClientMessage::Detach;
+                    let mut json = serde_json::to_string(&msg)?;
+                    json.push('\n');
+                    self.tx.send(json.into_bytes())?;
+                    self.running = false;
+                    return Ok(());
+                }
+
+                if key.code == KeyCode::Char('t') && key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) {
+                    let msg = ClientMessage::Key(SerializedKeyEvent {
+                        key_code: "t".to_string(),
+                        modifiers: 0,
+                        kind: "Press".to_string(),
+                    });
+                    let mut json = serde_json::to_string(&msg)?;
+                    json.push('\n');
+                    self.tx.send(json.into_bytes())?;
+                    return Ok(());
+                }
+
+                self.send_key_to_daemon(key).await?;
+            }
+        }
+
+        Ok(())
+    }
+
+    async fn handle_launcher_key(&mut self, key: crossterm::event::KeyEvent) -> Result<()> {
+        use crossterm::event::KeyCode;
+
+        match key.code {
+            KeyCode::Esc => {
+                self.mode = AppMode::Normal;
+                self.launcher_input.clear();
+                self.launcher_selected = 0;
+            }
+            KeyCode::Enter => {
+                if let Some(app) = self.launcher_matches.get(self.launcher_selected) {
+                    if app.kind == crate::config::AppKind::Gui {
+                        eprintln!("No graphical display backend yet");
+                    } else {
+                        let msg = ClientMessage::Launch {
+                            command: app.command.clone(),
+                            args: app.args.clone(),
+                        };
+                        let mut json = serde_json::to_string(&msg)?;
+                        json.push('\n');
+                        self.tx.send(json.into_bytes())?;
+                    }
+                }
+                self.mode = AppMode::Normal;
+                self.launcher_input.clear();
+                self.launcher_selected = 0;
+            }
+            KeyCode::Up => {
+                if self.launcher_selected > 0 {
+                    self.launcher_selected -= 1;
+                }
+            }
+            KeyCode::Down => {
+                if self.launcher_selected < self.launcher_matches.len().saturating_sub(1) {
+                    self.launcher_selected += 1;
+                }
+            }
+            KeyCode::Backspace => {
+                self.launcher_input.pop();
+                self.update_launcher_matches();
+                self.launcher_selected = 0;
+            }
+            KeyCode::Char(c) => {
+                self.launcher_input.push(c);
+                self.update_launcher_matches();
+                self.launcher_selected = 0;
+            }
+            _ => {}
+        }
+
+        Ok(())
+    }
+
+    async fn handle_exit_key(&mut self, key: crossterm::event::KeyEvent) -> Result<()> {
+        use crossterm::event::KeyCode;
+
+        match key.code {
+            KeyCode::Char('y') => {
+                let msg = ClientMessage::Shutdown;
+                let mut json = serde_json::to_string(&msg)?;
+                json.push('\n');
+                self.tx.send(json.into_bytes())?;
+                self.running = false;
+            }
+            KeyCode::Char('n') | KeyCode::Esc => {
+                self.mode = AppMode::Normal;
+            }
+            _ => {}
+        }
+
+        Ok(())
+    }
+
+    async fn handle_prefix_key(&mut self, key: crossterm::event::KeyEvent) -> Result<()> {
+        use crossterm::event::KeyCode;
+
+        match key.code {
+            KeyCode::Char('c') => {
+                let msg = ClientMessage::Launch {
+                    command: std::env::var("SHELL").unwrap_or_else(|_| "bash".to_string()),
+                    args: vec![],
+                };
+                let mut json = serde_json::to_string(&msg)?;
+                json.push('\n');
+                self.tx.send(json.into_bytes())?;
+                self.prefix_active = false;
+                self.mode = AppMode::Normal;
+            }
+            KeyCode::Char('x') => {
+                let msg = ClientMessage::Key(SerializedKeyEvent {
+                    key_code: "w".to_string(),
+                    modifiers: (crossterm::event::KeyModifiers::CONTROL).bits(),
+                    kind: "Press".to_string(),
+                });
+                let mut json = serde_json::to_string(&msg)?;
+                json.push('\n');
+                self.tx.send(json.into_bytes())?;
+                self.prefix_active = false;
+                self.mode = AppMode::Normal;
+            }
+            KeyCode::Char(c @ '1'..='4') => {
+                let msg = ClientMessage::Key(SerializedKeyEvent {
+                    key_code: "c".to_string(),
+                    modifiers: (crossterm::event::KeyModifiers::CONTROL).bits() | (c as u8 - b'1' + 1) as u8,
+                    kind: "Press".to_string(),
+                });
+                let mut json = serde_json::to_string(&msg)?;
+                json.push('\n');
+                self.tx.send(json.into_bytes())?;
+                self.prefix_active = false;
+                self.mode = AppMode::Normal;
+            }
+            KeyCode::Char(' ') | KeyCode::Char('/') => {
+                self.mode = AppMode::Launcher;
+                self.launcher_input.clear();
+                self.launcher_selected = 0;
+                self.launcher_matches = self.all_apps.clone();
+                self.prefix_active = false;
+            }
+            KeyCode::Char('l') => {
+                let msg = ClientMessage::Key(SerializedKeyEvent {
+                    key_code: "m".to_string(),
+                    modifiers: (crossterm::event::KeyModifiers::ALT).bits(),
+                    kind: "Press".to_string(),
+                });
+                let mut json = serde_json::to_string(&msg)?;
+                json.push('\n');
+                self.tx.send(json.into_bytes())?;
+                self.prefix_active = false;
+                self.mode = AppMode::Normal;
+            }
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.prefix_active = false;
+                self.mode = AppMode::Normal;
+            }
+            _ => {}
+        }
+
+        Ok(())
+    }
+
+    async fn handle_switcher_key(&mut self, key: crossterm::event::KeyEvent) -> Result<()> {
+        use crossterm::event::KeyCode;
+
+        let state = self.state.lock().unwrap();
+        let windows: Vec<String> = state
+            .workspaces
+            .iter()
+            .flat_map(|ws| ws.windows.iter().map(|w| w.title.clone()))
+            .collect();
+        drop(state);
+
+        match key.code {
+            KeyCode::Tab => {
+                if !windows.is_empty() {
+                    self.switcher_selected = (self.switcher_selected + 1) % windows.len();
+                }
+            }
+            KeyCode::BackTab => {
+                if !windows.is_empty() {
+                    self.switcher_selected = if self.switcher_selected == 0 {
+                        windows.len() - 1
+                    } else {
+                        self.switcher_selected - 1
+                    };
+                }
+            }
+            KeyCode::Enter => {
+                if self.switcher_selected < windows.len() {
+                    let state = self.state.lock().unwrap();
+                    for (ws_idx, ws) in state.workspaces.iter().enumerate() {
+                        for (win_idx, win) in ws.windows.iter().enumerate() {
+                            if win.title == windows[self.switcher_selected] {
+                                drop(state);
+                                let switch_msg = ClientMessage::Key(SerializedKeyEvent {
+                                    key_code: "c".to_string(),
+                                    modifiers: (crossterm::event::KeyModifiers::CONTROL).bits()
+                                        | ((ws_idx as u8 + 1) & 0xF),
+                                    kind: "Press".to_string(),
+                                });
+                                let mut json = serde_json::to_string(&switch_msg)?;
+                                json.push('\n');
+                                self.tx.send(json.into_bytes())?;
+                                self.mode = AppMode::Normal;
+                                return Ok(());
+                            }
+                        }
+                    }
+                }
+                self.mode = AppMode::Normal;
+            }
+            KeyCode::Esc => {
+                self.mode = AppMode::Normal;
+            }
+            _ => {}
+        }
+
+        Ok(())
+    }
+
+    fn update_launcher_matches(&mut self) {
+        let input_lower = self.launcher_input.to_lowercase();
+        self.launcher_matches = self
+            .all_apps
+            .iter()
+            .filter(|app| app.name.to_lowercase().contains(&input_lower))
+            .cloned()
+            .collect();
+    }
+
+    async fn send_key_to_daemon(&self, key: crossterm::event::KeyEvent) -> Result<()> {
+        use crossterm::event::KeyCode;
+
+        let key_code = match key.code {
+            KeyCode::Null => "Null".to_string(),
+            KeyCode::Esc => "Esc".to_string(),
+            KeyCode::Backspace => "Backspace".to_string(),
+            KeyCode::Enter => "Enter".to_string(),
+            KeyCode::Left => "Left".to_string(),
+            KeyCode::Right => "Right".to_string(),
+            KeyCode::Up => "Up".to_string(),
+            KeyCode::Down => "Down".to_string(),
+            KeyCode::Home => "Home".to_string(),
+            KeyCode::End => "End".to_string(),
+            KeyCode::PageUp => "PageUp".to_string(),
+            KeyCode::PageDown => "PageDown".to_string(),
+            KeyCode::Tab => "Tab".to_string(),
+            KeyCode::Delete => "Delete".to_string(),
+            KeyCode::Insert => "Insert".to_string(),
+            KeyCode::F(n) => format!("F{}", n),
+            KeyCode::Char(c) => c.to_string(),
+            _ => "Other".to_string(),
+        };
+
+        let modifiers = key.modifiers.bits();
+        let msg = ClientMessage::Key(SerializedKeyEvent {
+            key_code,
+            modifiers,
+            kind: "Press".to_string(),
+        });
+        let mut json = serde_json::to_string(&msg)?;
+        json.push('\n');
+        self.tx.send(json.into_bytes())?;
+
+        Ok(())
+    }
+
+    async fn handle_mouse(&mut self, mouse: crossterm::event::MouseEvent) -> Result<()> {
+        let (button, kind) = match mouse.kind {
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left) => (0, "Down"),
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Right) => (2, "Down"),
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Middle) => (1, "Down"),
+            crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left) => (0, "Up"),
+            crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Right) => (2, "Up"),
+            crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Middle) => (1, "Up"),
+            crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left) => (0, "Drag"),
+            crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Right) => (2, "Drag"),
+            crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Middle) => (1, "Drag"),
+            crossterm::event::MouseEventKind::ScrollUp => (4, "Scroll"),
+            crossterm::event::MouseEventKind::ScrollDown => (3, "Scroll"),
+            _ => return Ok(()),
+        };
+
+        let msg = ClientMessage::Mouse(SerializedMouseEvent {
+            column: mouse.column,
+            row: mouse.row,
+            button,
+            kind: kind.to_string(),
+        });
+        let mut json = serde_json::to_string(&msg)?;
+        json.push('\n');
+        self.tx.send(json.into_bytes())?;
+        Ok(())
+    }
+
+    fn draw(&self, f: &mut Frame) {
+        let state = self.state.lock().unwrap();
+
+        let size = f.area();
+
+        if size.height < 3 {
+            return;
+        }
+
+        let status_bar_area = Rect {
+            x: 0,
+            y: 0,
+            width: size.width,
+            height: 1,
+        };
+
+        let theme = match state.theme.as_str() {
+            "print" => ThemeMode::Print,
+            _ => ThemeMode::Night,
+        };
+
+        ui::draw_status_bar(f, status_bar_area, theme);
+
+        let workspace_height = size.height.saturating_sub(2);
+        let workspace_area = Rect {
+            x: 0,
+            y: 1,
+            width: size.width,
+            height: workspace_height,
+        };
+
+        if let Some(workspace) = state.workspaces.get(state.active_workspace) {
+            for (idx, window) in workspace.windows.iter().enumerate() {
+                let pane_area = Rect {
+                    x: workspace_area.x + (idx as u16 * workspace_area.width / workspace.windows.len() as u16),
+                    y: workspace_area.y,
+                    width: workspace_area.width / workspace.windows.len() as u16,
+                    height: workspace_area.height,
+                };
+
+                // Draw pane from snapshot
+                self.draw_pane_snapshot(f, pane_area, window, theme);
+            }
+        }
+
+        let dock_area = Rect {
+            x: 0,
+            y: 1 + workspace_height,
+            width: size.width,
+            height: 1,
+        };
+
+        ui::draw_dock(
+            f,
+            dock_area,
+            state.active_workspace,
+            state
+                .workspaces
+                .get(state.active_workspace)
+                .map(|w| w.windows.len())
+                .unwrap_or(0),
+            theme,
+        );
+
+        if self.prefix_active {
+            ui::draw_prefix_hint(f, size, theme);
+        }
+
+        match self.mode {
+            AppMode::Launcher => {
+                let launcher_matches: Vec<String> = self
+                    .launcher_matches
+                    .iter()
+                    .map(|app| app.name.clone())
+                    .collect();
+                ui::draw_launcher(
+                    f,
+                    size,
+                    &self.launcher_input,
+                    &launcher_matches,
+                    self.launcher_selected,
+                    theme,
+                );
+            }
+            AppMode::ConfirmExit => {
+                ui::draw_confirm_exit(f, size, theme);
+            }
+            AppMode::Switcher => {
+                let state = self.state.lock().unwrap();
+                let windows: Vec<String> = state
+                    .workspaces
+                    .iter()
+                    .flat_map(|ws| ws.windows.iter().map(|w| w.title.clone()))
+                    .collect();
+                drop(state);
+                ui::draw_switcher(f, size, &windows, self.switcher_selected, theme);
+            }
+            AppMode::Normal | AppMode::Prefix => {}
+        }
+    }
+
+    fn draw_pane_snapshot(&self, f: &mut Frame, area: Rect, window: &crate::ipc::WindowSnapshot, theme: ThemeMode) {
+        let title_area = Rect {
+            x: area.x,
+            y: area.y,
+            width: area.width,
+            height: 1,
+        };
+
+        let focus_mark = if window.focused { "●" } else { "○" };
+        let title_text = format!(" {} {} [─][□][×]", focus_mark, window.title);
+        let title_style = if window.focused {
+            crate::theme::Theme::style_accent(theme)
+        } else {
+            crate::theme::Theme::style_panel(theme)
+        };
+
+        let title_para = ratatui::widgets::Paragraph::new(title_text)
+            .style(title_style)
+            .alignment(ratatui::prelude::Alignment::Left);
+        f.render_widget(title_para, title_area);
+
+        let content_area = Rect {
+            x: area.x,
+            y: area.y + 1,
+            width: area.width,
+            height: area.height.saturating_sub(1),
+        };
+
+        let block = ratatui::widgets::Block::default()
+            .borders(ratatui::widgets::Borders::ALL)
+            .border_style(if window.focused {
+                crate::theme::Theme::style_accent(theme)
+            } else {
+                crate::theme::Theme::style_border(theme)
+            })
+            .style(crate::theme::Theme::style_panel(theme));
+
+        let inner = block.inner(content_area);
+        f.render_widget(block, content_area);
+
+        if let Some(grid) = &window.grid {
+            let lines: Vec<ratatui::text::Line> = grid
+                .rows
+                .iter()
+                .take(inner.height as usize)
+                .map(|row| {
+                    let spans: Vec<ratatui::text::Span> = row
+                        .iter()
+                        .take(inner.width as usize)
+                        .map(|cell| {
+                            let style = ratatui::style::Style::default()
+                                .fg(ratatui::style::Color::Rgb(
+                                    ((cell.style.foreground >> 16) & 0xff) as u8,
+                                    ((cell.style.foreground >> 8) & 0xff) as u8,
+                                    (cell.style.foreground & 0xff) as u8,
+                                ))
+                                .bg(ratatui::style::Color::Rgb(
+                                    ((cell.style.background >> 16) & 0xff) as u8,
+                                    ((cell.style.background >> 8) & 0xff) as u8,
+                                    (cell.style.background & 0xff) as u8,
+                                ))
+                                .add_modifier(
+                                    if cell.style.bold {
+                                        ratatui::style::Modifier::BOLD
+                                    } else {
+                                        ratatui::style::Modifier::empty()
+                                    }
+                                    | if cell.style.italic {
+                                        ratatui::style::Modifier::ITALIC
+                                    } else {
+                                        ratatui::style::Modifier::empty()
+                                    }
+                                    | if cell.style.underline {
+                                        ratatui::style::Modifier::UNDERLINED
+                                    } else {
+                                        ratatui::style::Modifier::empty()
+                                    }
+                                );
+                            ratatui::text::Span::styled(cell.c.to_string(), style)
+                        })
+                        .collect();
+                    ratatui::text::Line::from(spans)
+                })
+                .collect();
+
+            let paragraph = ratatui::widgets::Paragraph::new(lines);
+            f.render_widget(paragraph, inner);
+        } else if let Some(buffer) = &window.screen_buffer {
+            let lines: Vec<ratatui::text::Line> = buffer
+                .lines()
+                .take(inner.height as usize)
+                .map(|line| ratatui::text::Line::raw(line.to_string()).style(crate::theme::Theme::style_text(theme)))
+                .collect();
+
+            let paragraph = ratatui::widgets::Paragraph::new(lines).style(crate::theme::Theme::style_text(theme));
+            f.render_widget(paragraph, inner);
+        }
+    }
+}

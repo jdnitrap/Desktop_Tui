@@ -1,0 +1,381 @@
+use crate::pty::PtyPane;
+use crate::theme::{Theme, ThemeMode};
+use ratatui::prelude::*;
+use ratatui::widgets::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppMode {
+    Normal,
+    Launcher,
+    ConfirmExit,
+    Prefix,
+    Switcher,
+}
+
+#[derive(Debug, Clone)]
+pub struct Notification {
+    pub message: String,
+    pub created_at: std::time::Instant,
+}
+
+impl Notification {
+    pub fn new(message: String) -> Self {
+        Notification {
+            message,
+            created_at: std::time::Instant::now(),
+        }
+    }
+
+    pub fn is_expired(&self) -> bool {
+        self.created_at.elapsed().as_secs() > 3
+    }
+}
+
+pub fn draw_status_bar(f: &mut Frame, area: Rect, theme: ThemeMode) {
+    use chrono::Local;
+
+    let now = Local::now();
+    let time = now.format("%H:%M:%S").to_string();
+
+    let hostname = std::env::var("HOSTNAME").unwrap_or_else(|_| "localhost".to_string());
+
+    let mark = "◇";
+
+    let generation_info = crate::sys::get_nixos_generation()
+        .map(|g| format!(" [{}]", g))
+        .unwrap_or_default();
+
+    let status_text = format!(" {} | {} | {}{} ", mark, hostname, time, generation_info);
+
+    let paragraph = Paragraph::new(status_text)
+        .style(Theme::style_bar(theme))
+        .alignment(Alignment::Left);
+
+    f.render_widget(paragraph, area);
+}
+
+pub fn draw_workspace(
+    f: &mut Frame,
+    area: Rect,
+    pty_pane: &PtyPane,
+    _focused: bool,
+    theme: ThemeMode,
+) {
+    draw_pane(f, area, pty_pane, true, "bash", theme);
+}
+
+pub fn draw_pane(
+    f: &mut Frame,
+    area: Rect,
+    pty_pane: &PtyPane,
+    focused: bool,
+    title: &str,
+    theme: ThemeMode,
+) {
+    // Title bar
+    let title_area = Rect {
+        x: area.x,
+        y: area.y,
+        width: area.width,
+        height: 1,
+    };
+
+    // Content area
+    let content_area = Rect {
+        x: area.x,
+        y: area.y + 1,
+        width: area.width,
+        height: area.height.saturating_sub(1),
+    };
+
+    // Draw title bar with focus mark
+    let focus_mark = if focused { "●" } else { "○" };
+    let title_text = format!(" {} {} [─][□][×]", focus_mark, title);
+    let title_style = if focused {
+        Theme::style_accent(theme)
+    } else {
+        Theme::style_panel(theme)
+    };
+
+    let title_para = Paragraph::new(title_text)
+        .style(title_style)
+        .alignment(Alignment::Left);
+    f.render_widget(title_para, title_area);
+
+    // Draw border around content
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(if focused {
+            Theme::style_accent(theme)
+        } else {
+            Theme::style_border(theme)
+        })
+        .style(Theme::style_panel(theme));
+
+    let inner = block.inner(content_area);
+    f.render_widget(block, content_area);
+
+    // Draw PTY content
+    if let Some(buffer) = pty_pane.get_screen_buffer() {
+        let lines: Vec<Line> = buffer
+            .lines()
+            .take(inner.height as usize)
+            .map(|line| Line::raw(line.to_string()).style(Theme::style_text(theme)))
+            .collect();
+
+        let paragraph = Paragraph::new(lines).style(Theme::style_text(theme));
+        f.render_widget(paragraph, inner);
+    }
+}
+
+pub fn draw_launcher(
+    f: &mut Frame,
+    area: Rect,
+    input: &str,
+    matches: &[String],
+    selected: usize,
+    theme: ThemeMode,
+) {
+    let popup_width = (area.width as usize * 80) / 100;
+    let popup_height = matches.len().min(10) as u16 + 3;
+
+    let popup_x = (area.width as usize - popup_width) / 2;
+    let popup_y = (area.height as usize - popup_height as usize) / 2;
+
+    let popup_area = Rect {
+        x: popup_x as u16,
+        y: popup_y as u16,
+        width: popup_width as u16,
+        height: popup_height,
+    };
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" Launcher ")
+        .border_style(Theme::style_accent(theme))
+        .style(Theme::style_panel(theme));
+
+    f.render_widget(Clear, popup_area);
+    f.render_widget(block.clone(), popup_area);
+
+    let inner = block.inner(popup_area);
+
+    let input_height = 1;
+    let list_height = inner.height.saturating_sub(input_height + 1);
+
+    let input_area = Rect {
+        x: inner.x,
+        y: inner.y,
+        width: inner.width,
+        height: input_height,
+    };
+
+    let list_area = Rect {
+        x: inner.x,
+        y: inner.y + input_height + 1,
+        width: inner.width,
+        height: list_height,
+    };
+
+    let input_text = format!("> {}", input);
+    let input_widget = Paragraph::new(input_text)
+        .style(Theme::style_accent(theme));
+    f.render_widget(input_widget, input_area);
+
+    let list_items: Vec<ListItem> = matches
+        .iter()
+        .enumerate()
+        .map(|(idx, item)| {
+            let style = if idx == selected {
+                Theme::style_button_active(theme)
+            } else {
+                Theme::style_button_inactive(theme)
+            };
+            ListItem::new(item.as_str()).style(style)
+        })
+        .collect();
+
+    let list = List::new(list_items);
+    f.render_widget(list, list_area);
+}
+
+pub fn draw_confirm_exit(f: &mut Frame, area: Rect, theme: ThemeMode) {
+    let dialog_width = 40;
+    let dialog_height = 7;
+
+    let dialog_x = (area.width as usize - dialog_width) / 2;
+    let dialog_y = (area.height as usize - dialog_height) / 2;
+
+    let dialog_area = Rect {
+        x: dialog_x as u16,
+        y: dialog_y as u16,
+        width: dialog_width as u16,
+        height: dialog_height as u16,
+    };
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" Exit ")
+        .border_style(Theme::style_accent(theme))
+        .style(Theme::style_panel(theme));
+
+    f.render_widget(Clear, dialog_area);
+    f.render_widget(block.clone(), dialog_area);
+
+    let inner = block.inner(dialog_area);
+
+    let text = vec![
+        Line::raw(""),
+        Line::raw("Really exit? (y/n)").style(Theme::style_text(theme)),
+        Line::raw(""),
+    ];
+
+    let paragraph = Paragraph::new(text)
+        .style(Theme::style_text(theme))
+        .alignment(Alignment::Center);
+    f.render_widget(paragraph, inner);
+}
+
+pub fn draw_prefix_hint(f: &mut Frame, area: Rect, theme: ThemeMode) {
+    let hint_width = 50_u16;
+    let hint_height = 8_u16;
+
+    let hint_x = (area.width.saturating_sub(hint_width)) / 2;
+    let hint_y = (area.height.saturating_sub(hint_height)) / 2;
+
+    let hint_area = Rect {
+        x: hint_x,
+        y: hint_y,
+        width: hint_width,
+        height: hint_height,
+    };
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" Prefix Mode (Ctrl+Space) ")
+        .border_style(Theme::style_accent(theme))
+        .style(Theme::style_panel(theme));
+
+    f.render_widget(Clear, hint_area);
+    f.render_widget(block.clone(), hint_area);
+
+    let inner = block.inner(hint_area);
+
+    let hints = vec![
+        Line::raw("c   — New shell window").style(Theme::style_text(theme)),
+        Line::raw("x   — Close focused window").style(Theme::style_text(theme)),
+        Line::raw("1-4 — Switch workspace").style(Theme::style_text(theme)),
+        Line::raw("/   — Open launcher").style(Theme::style_text(theme)),
+        Line::raw("Esc — Exit prefix mode").style(Theme::style_text(theme)),
+    ];
+
+    let paragraph = Paragraph::new(hints)
+        .style(Theme::style_text(theme))
+        .alignment(Alignment::Left);
+    f.render_widget(paragraph, inner);
+}
+
+pub fn draw_switcher(f: &mut Frame, area: Rect, windows: &[String], selected: usize, theme: ThemeMode) {
+    let list_width = 50_u16;
+    let list_height = (windows.len().min(10) as u16) + 4;
+
+    let list_x = (area.width.saturating_sub(list_width)) / 2;
+    let list_y = (area.height.saturating_sub(list_height)) / 2;
+
+    let list_area = Rect {
+        x: list_x,
+        y: list_y,
+        width: list_width,
+        height: list_height,
+    };
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" Windows (Alt+Tab) ")
+        .border_style(Theme::style_accent(theme))
+        .style(Theme::style_panel(theme));
+
+    f.render_widget(Clear, list_area);
+    f.render_widget(block.clone(), list_area);
+
+    let inner = block.inner(list_area);
+
+    let items: Vec<ListItem> = windows
+        .iter()
+        .enumerate()
+        .map(|(idx, item)| {
+            let style = if idx == selected {
+                Theme::style_button_active(theme)
+            } else {
+                Theme::style_button_inactive(theme)
+            };
+            ListItem::new(format!("  {}", item)).style(style)
+        })
+        .collect();
+
+    let list = List::new(items);
+    f.render_widget(list, inner);
+}
+
+pub fn draw_dock(f: &mut Frame, area: Rect, active_workspace: usize, num_windows: usize, theme: ThemeMode) {
+    let mut dock_text = String::new();
+
+    // Workspace indicators
+    for i in 0..4 {
+        if i == active_workspace {
+            dock_text.push('[');
+            dock_text.push((b'1' + i as u8) as char);
+            dock_text.push(']');
+        } else {
+            dock_text.push_str(&format!(" {} ", (b'1' + i as u8) as char));
+        }
+    }
+
+    dock_text.push_str("  |  ");
+
+    // Window count
+    if num_windows == 0 {
+        dock_text.push_str("(no windows)");
+    } else {
+        dock_text.push_str(&format!("({} window{})", num_windows, if num_windows == 1 { "" } else { "s" }));
+    }
+
+    dock_text.push_str("  |  Ctrl+Space+? for help");
+
+    let dock_para = Paragraph::new(dock_text)
+        .style(Theme::style_bar(theme))
+        .alignment(Alignment::Left);
+
+    f.render_widget(dock_para, area);
+}
+
+pub fn draw_notification(f: &mut Frame, area: Rect, notification: &Notification, theme: ThemeMode) {
+    let toast_width = 40_u16;
+    let toast_height = 3_u16;
+
+    let toast_x = area.width.saturating_sub(toast_width + 2);
+    let toast_y = 2;
+
+    let toast_area = Rect {
+        x: toast_x,
+        y: toast_y,
+        width: toast_width,
+        height: toast_height,
+    };
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Theme::style_accent(theme))
+        .style(Theme::style_panel(theme));
+
+    f.render_widget(Clear, toast_area);
+    f.render_widget(block.clone(), toast_area);
+
+    let inner = block.inner(toast_area);
+    let msg_para = Paragraph::new(notification.message.clone())
+        .style(Theme::style_accent(theme))
+        .alignment(Alignment::Center)
+        .wrap(Wrap { trim: true });
+
+    f.render_widget(msg_para, inner);
+}

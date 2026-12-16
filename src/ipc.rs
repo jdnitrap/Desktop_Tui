@@ -1,0 +1,83 @@
+use crate::terminal::TerminalGrid;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SerializedKeyEvent {
+    pub key_code: String,
+    pub modifiers: u8,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SerializedMouseEvent {
+    pub column: u16,
+    pub row: u16,
+    pub button: u8,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum ClientMessage {
+    Key(SerializedKeyEvent),
+    Mouse(SerializedMouseEvent),
+    Detach,
+    /// Stop the daemon process: save session, drop listeners, remove socket.
+    Shutdown,
+    /// Spawn a new window running `command` with `args` on the active workspace.
+    Launch { command: String, args: Vec<String> },
+    QueryPs,
+    Resize { cols: u16, rows: u16 },
+    DumpGrid,
+    /// Ask the daemon for a StateUpdate (UI clients). CLI tools skip this.
+    Sync,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PsEntry {
+    pub workspace_idx: usize,
+    pub window_id: String,
+    pub title: String,
+    pub focused: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindowSnapshot {
+    pub id: String,
+    pub title: String,
+    pub focused: bool,
+    pub screen_buffer: Option<String>,
+    pub grid: Option<TerminalGrid>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkspaceSnapshot {
+    pub windows: Vec<WindowSnapshot>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DaemonState {
+    pub workspaces: Vec<WorkspaceSnapshot>,
+    pub active_workspace: usize,
+    pub theme: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum DaemonMessage {
+    StateUpdate(DaemonState),
+    Attached,
+    PsResponse(Vec<PsEntry>),
+    Error(String),
+    GridDump(Vec<GridCell>),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GridCell {
+    pub x: usize,
+    pub y: usize,
+    pub c: char,
+    pub fg: u32,
+    pub bg: u32,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+}
