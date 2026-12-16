@@ -35,6 +35,8 @@ pub enum ClientMessage {
     DumpGrid,
     /// Ask the daemon for a StateUpdate (UI clients). CLI tools skip this.
     Sync,
+    /// Paste UTF-8 text into the focused PTY (middle-click / clipboard).
+    Paste { text: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

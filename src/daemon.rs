@@ -397,6 +397,13 @@ async fn handle_client(
                             // Winsize only; next Sync picks up the redraw.
                             continue;
                         }
+                        ClientMessage::Paste { text } => {
+                            let mut wm_guard = wm.lock().await;
+                            if let Some(window) = wm_guard.get_focused_window() {
+                                let _ = window.pty_pane.send_bytes(text.as_bytes()).await;
+                            }
+                            continue;
+                        }
                     }
 
                     // Send updated state (WM / launch / theme changes).

@@ -30,6 +30,7 @@ pub struct Client {
     all_apps: Vec<crate::config::App>,
     prefix_active: bool,
     switcher_selected: usize,
+    last_clipboard: Arc<Mutex<Option<String>>>,
 }
 
 impl Client {
@@ -64,6 +65,9 @@ impl Client {
         let state = Arc::new(Mutex::new(state));
         let state_clone = state.clone();
 
+        let last_clipboard = Arc::new(Mutex::new(None));
+        let clipboard_clone = last_clipboard.clone();
+
         // Spawn reader task
         tokio::spawn(async move {
             let mut reader = reader;
@@ -86,6 +90,7 @@ impl Client {
                                     let seq = format!("\x1b]52;c;{}\x07", b64);
                                     let _ = write!(std::io::stdout(), "{}", seq);
                                     let _ = std::io::stdout().flush();
+                                    *clipboard_clone.lock().unwrap() = Some(text);
                                 }
                                 _ => {}
                             }
@@ -152,6 +157,7 @@ impl Client {
             all_apps,
             prefix_active: false,
             switcher_selected: 0,
+            last_clipboard,
         })
     }
 
@@ -636,6 +642,23 @@ impl Client {
                 }
                 _ => return Ok(()),
             }
+        }
+
+        // Middle-click paste into focused PTY.
+        if matches!(mouse.kind, crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Middle)) {
+            if rows >= 3 && mouse.row > 0 && mouse.row + 1 < rows && self.mode != AppMode::Launcher {
+                if let Ok(guard) = self.last_clipboard.lock() {
+                    if let Some(text) = guard.as_ref() {
+                        if !text.is_empty() {
+                            let msg = ClientMessage::Paste { text: text.clone() };
+                            let mut json = serde_json::to_string(&msg)?;
+                            json.push('\n');
+                            self.tx.send(json.into_bytes())?;
+                        }
+                    }
+                }
+            }
+            return Ok(());
         }
 
         let (button, kind) = match mouse.kind {
