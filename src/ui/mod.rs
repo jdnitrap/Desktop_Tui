@@ -312,7 +312,20 @@ pub fn draw_confirm_exit(f: &mut Frame, area: Rect, theme: ThemeMode) {
 
 pub fn draw_prefix_hint(f: &mut Frame, area: Rect, theme: ThemeMode) {
     let hint_width = 50_u16;
-    let hint_height = 8_u16;
+
+    let hints = vec![
+        Line::raw("c/Enter — New shell window").style(Theme::style_text(theme)),
+        Line::raw("x       — Close focused window").style(Theme::style_text(theme)),
+        Line::raw("1-4     — Switch workspace").style(Theme::style_text(theme)),
+        Line::raw("d       — Detach").style(Theme::style_text(theme)),
+        Line::raw("l       — Cycle layout").style(Theme::style_text(theme)),
+        Line::raw("t       — Toggle theme").style(Theme::style_text(theme)),
+        Line::raw("SPC/    — Open launcher").style(Theme::style_text(theme)),
+        Line::raw("?       — Keep help open").style(Theme::style_text(theme)),
+        Line::raw("Esc/q   — Exit prefix mode").style(Theme::style_text(theme)),
+    ];
+
+    let hint_height = (hints.len() as u16 + 2).max(8);
 
     let hint_x = (area.width.saturating_sub(hint_width)) / 2;
     let hint_y = (area.height.saturating_sub(hint_height)) / 2;
@@ -334,14 +347,6 @@ pub fn draw_prefix_hint(f: &mut Frame, area: Rect, theme: ThemeMode) {
     f.render_widget(block.clone(), hint_area);
 
     let inner = block.inner(hint_area);
-
-    let hints = vec![
-        Line::raw("c   — New shell window").style(Theme::style_text(theme)),
-        Line::raw("x   — Close focused window").style(Theme::style_text(theme)),
-        Line::raw("1-4 — Switch workspace").style(Theme::style_text(theme)),
-        Line::raw("/   — Open launcher").style(Theme::style_text(theme)),
-        Line::raw("Esc — Exit prefix mode").style(Theme::style_text(theme)),
-    ];
 
     let paragraph = Paragraph::new(hints)
         .style(Theme::style_text(theme))
