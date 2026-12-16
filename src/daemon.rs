@@ -164,6 +164,13 @@ async fn handle_client(
                 if let Ok(msg) = serde_json::from_str::<ClientMessage>(&line) {
                     match msg {
                         ClientMessage::Sync => {
+                            if let Some(text) = take_any_clipboard(&wm).await {
+                                write_daemon_msg(
+                                    &mut writer,
+                                    &DaemonMessage::Clipboard { text },
+                                )
+                                .await?;
+                            }
                             let state = make_daemon_state(&wm, &theme).await;
                             write_daemon_msg(
                                 &mut writer,
@@ -521,6 +528,26 @@ async fn make_grid_dump(wm: &Arc<Mutex<WindowManager>>) -> Vec<crate::ipc::GridC
     }
     cells
 }
+
+async fn take_any_clipboard(wm: &Arc<Mutex<WindowManager>>) -> Option<String> {
+    let wm = wm.lock().await;
+    // Prefer focused window on active workspace; else first pending on active workspace.
+    let ws = &wm.workspaces[wm.active_workspace];
+    for window in ws {
+        if window.focused {
+            if let Some(text) = window.pty_pane.take_osc_clipboard() {
+                return Some(text);
+            }
+        }
+    }
+    for window in ws {
+        if let Some(text) = window.pty_pane.take_osc_clipboard() {
+            return Some(text);
+        }
+    }
+    None
+}
+
 async fn save_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<ThemeMode>>) -> Result<()> {
     let wm = wm.lock().await;
     let theme = theme.lock().await;

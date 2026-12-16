@@ -9,7 +9,7 @@ use crossterm::{
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use ratatui::prelude::*;
-use std::io;
+use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -73,9 +73,21 @@ impl Client {
                 match reader.read_line(&mut line).await {
                     Ok(0) => break,
                     Ok(_) => {
-                        if let Ok(DaemonMessage::StateUpdate(new_state)) = serde_json::from_str::<DaemonMessage>(&line) {
-                            if let Ok(mut s) = state_clone.lock() {
-                                *s = new_state;
+                        if let Ok(msg) = serde_json::from_str::<DaemonMessage>(&line) {
+                            match msg {
+                                DaemonMessage::StateUpdate(new_state) => {
+                                    if let Ok(mut s) = state_clone.lock() {
+                                        *s = new_state;
+                                    }
+                                }
+                                DaemonMessage::Clipboard { text } => {
+                                    use base64::Engine;
+                                    let b64 = base64::engine::general_purpose::STANDARD.encode(text.as_bytes());
+                                    let seq = format!("\x1b]52;c;{}\x07", b64);
+                                    let _ = write!(std::io::stdout(), "{}", seq);
+                                    let _ = std::io::stdout().flush();
+                                }
+                                _ => {}
                             }
                         }
                     }

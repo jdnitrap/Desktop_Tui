@@ -73,6 +73,7 @@ pub enum DaemonMessage {
     PsResponse(Vec<PsEntry>),
     Error(String),
     GridDump(Vec<GridCell>),
+    Clipboard { text: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

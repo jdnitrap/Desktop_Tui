@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::cmp;
+use base64::Engine;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct CellStyle {
@@ -80,6 +81,8 @@ pub struct TerminalState {
     escape_seq: RefCell<Vec<u8>>,
     /// Last OSC 0/2 window title from the child, if any.
     title: RefCell<Option<String>>,
+    /// OSC 52 clipboard text from the child.
+    clipboard: RefCell<Option<String>>,
 }
 
 impl TerminalState {
@@ -91,6 +94,7 @@ impl TerminalState {
             current_style: RefCell::new(CellStyle::default()),
             escape_seq: RefCell::new(Vec::new()),
             title: RefCell::new(None),
+            clipboard: RefCell::new(None),
         }
     }
 
@@ -179,6 +183,10 @@ impl TerminalState {
         self.title.borrow().clone()
     }
 
+    pub fn take_clipboard(&self) -> Option<String> {
+        self.clipboard.borrow_mut().take()
+    }
+
     fn process_osc(&self, seq: &[u8]) {
         // seq is ESC ] ... BEL or ESC ] ... ESC \
         if seq.len() < 4 {
@@ -198,6 +206,19 @@ impl TerminalState {
                 let t = rest.trim();
                 if !t.is_empty() {
                     *self.title.borrow_mut() = Some(t.to_string());
+                }
+            } else if code == "52" {
+                // OSC 52 ; c ; <base64>  or  OSC 52 ; p ; <base64>  etc.
+                // Extract base64 from the last semicolon-separated part.
+                if let Some(b64_part) = rest.rsplit(';').next() {
+                    let b64 = b64_part.trim();
+                    if !b64.is_empty() && b64 != "?" {
+                        if let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(b64) {
+                            if let Ok(text) = String::from_utf8(decoded) {
+                                *self.clipboard.borrow_mut() = Some(text);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -428,5 +449,24 @@ impl TerminalState {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_osc_52_clipboard() {
+        let term = TerminalState::new(80, 24);
+
+        // OSC 52 ; c ; <base64("hi")> BEL
+        // base64("hi") = "aGk="
+        let seq = b"\x1b]52;c;aGk=\x07";
+        for &byte in seq {
+            term.process_byte(byte);
+        }
+
+        assert_eq!(term.take_clipboard(), Some("hi".to_string()));
     }
 }

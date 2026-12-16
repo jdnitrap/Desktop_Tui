@@ -192,6 +192,10 @@ impl PtyPane {
         })
     }
 
+    pub fn take_osc_clipboard(&self) -> Option<String> {
+        self.terminal.lock().ok().and_then(|t| t.take_clipboard())
+    }
+
     pub fn is_dead(&self) -> bool {
         self.dead
     }
