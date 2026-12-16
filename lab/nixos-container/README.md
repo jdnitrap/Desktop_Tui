@@ -26,9 +26,14 @@ sudo nixos-container start dtui-lab
 nix develop -c cargo build
 ./lab/nixos-container/sync-into-container.sh
 ./lab/nixos-container/smoke-ipc.sh
+./lab/nixos-container/smoke-attach.sh
 ```
 
 ## Interactive attach
+
+Automated PTY attach smoke: `./lab/nixos-container/smoke-attach.sh`.
+
+Manual console:
 
 ```bash
 machinectl login dtui-lab
