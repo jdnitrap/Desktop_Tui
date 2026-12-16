@@ -19,8 +19,8 @@ anyhow = "1.0"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 uuid = { version = "1.0", features = ["v4"] }
-vte = "0.13"
 base64 = "0.22"
+alacritty_terminal = "0.24"
 
 [profile.dev]
 opt-level = 1

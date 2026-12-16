@@ -10,6 +10,7 @@ mod theme;
 mod ui;
 mod wm;
 mod terminal;
+mod alacritty_vt;
 
 use anyhow::Result;
 use std::env;
