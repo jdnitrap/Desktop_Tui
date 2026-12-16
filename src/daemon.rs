@@ -313,6 +313,11 @@ async fn handle_client(
                             // Match client chrome: status row 0, dock last row.
                             let in_workspace = mouse.row > 0 && mouse.row + 1 < term_rows;
 
+                            // Workspace box for pane hit-testing
+                            let ws_y = 1u16;
+                            let ws_h = term_rows.saturating_sub(2);
+                            let ws_w = term_cols;
+
                             // Handle scroll events: forward to focused pane if over workspace.
                             // Client sends ScrollUp=button 4, ScrollDown=button 3.
                             if mouse.kind == "Scroll" && in_workspace {
@@ -326,13 +331,31 @@ async fn handle_client(
                                 };
                                 let n = wm_guard.workspaces[wm_guard.active_workspace].len();
                                 if n > 0 {
-                                    let pane_width = (term_cols / n as u16).max(1);
-                                    let pane_idx =
-                                        (mouse.column / pane_width).min(n as u16 - 1) as usize;
-                                    let pane_left = pane_idx as u16 * pane_width;
-                                    // crossterm cols/rows are 0-based; SGR wants 1-based within pane.
-                                    let col = mouse.column.saturating_sub(pane_left) + 1;
-                                    let row = mouse.row; // workspace starts at row 1 → already 1-based in-pane
+                                    // Compute pane index and local scroll coordinates based on layout
+                                    // Pane-under-pointer geometry for SGR coords; bytes still
+                                    // go to the focused window (scroll policy unchanged).
+                                    let (_pane_idx, col, row) = match wm_guard.layout {
+                                        crate::wm::TileLayout::HSplit if n >= 2 => {
+                                            let h = (ws_h / n as u16).max(1);
+                                            let idx = ((mouse.row.saturating_sub(ws_y)) / h)
+                                                .min(n as u16 - 1) as usize;
+                                            let pane_top = ws_y + idx as u16 * h;
+                                            let local_row =
+                                                mouse.row.saturating_sub(pane_top) + 1;
+                                            (idx, mouse.column + 1, local_row)
+                                        }
+                                        crate::wm::TileLayout::VSplit if n >= 2 => {
+                                            let w = (ws_w / n as u16).max(1);
+                                            let idx = (mouse.column / w).min(n as u16 - 1)
+                                                as usize;
+                                            let pane_left = idx as u16 * w;
+                                            let local_col =
+                                                mouse.column.saturating_sub(pane_left) + 1;
+                                            (idx, local_col, mouse.row)
+                                        }
+                                        _ => (0usize, mouse.column + 1, mouse.row),
+                                    };
+
                                     let seq = format!("\x1b[<{};{};{}M", scroll_code, col, row);
                                     if let Some(window) = wm_guard.get_focused_window() {
                                         let _ = window.pty_pane.send_bytes(seq.as_bytes()).await;
@@ -358,9 +381,31 @@ async fn handle_client(
                                 drop(wm_guard);
                                 continue;
                             }
-                            let pane_width = (term_cols / n as u16).max(1);
-                            let pane_idx = (mouse.column / pane_width).min(n as u16 - 1) as usize;
-                            wm_guard.focus_window(pane_idx);
+
+                            // Compute pane index based on layout
+                            match wm_guard.layout {
+                                crate::wm::TileLayout::HSplit if n >= 2 => {
+                                    let h = (ws_h / n as u16).max(1);
+                                    let pane_idx =
+                                        ((mouse.row.saturating_sub(ws_y)) / h)
+                                            .min(n as u16 - 1) as usize;
+                                    wm_guard.focus_window(pane_idx);
+                                }
+                                crate::wm::TileLayout::VSplit if n >= 2 => {
+                                    let w = (ws_w / n as u16).max(1);
+                                    let pane_idx = (mouse.column / w).min(n as u16 - 1) as usize;
+                                    wm_guard.focus_window(pane_idx);
+                                }
+                                crate::wm::TileLayout::Single if n >= 2 => {
+                                    // Single layout: don't change focus
+                                    drop(wm_guard);
+                                    continue;
+                                }
+                                _ => {
+                                    // n == 1 or other: focus the window anyway
+                                    wm_guard.focus_window(0);
+                                }
+                            }
                         }
                         ClientMessage::QueryPs => {
                             let entries = make_ps_response(&wm).await;
