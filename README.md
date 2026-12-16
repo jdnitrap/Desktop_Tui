@@ -217,6 +217,20 @@ Add `desktop-tui` to your NixOS configuration:
 
 - `programs.desktop-tui.enable` — Enable Desktop TUI (adds package to `environment.systemPackages`)
 - `programs.desktop-tui.package` — Override which package to use (defaults to flake's package)
+- `programs.desktop-tui.daemon.enable` — Run Desktop TUI daemon as a systemd user service (defaults to `false`)
+
+### NixOS Module
+
+To enable Desktop TUI with an auto-starting daemon:
+
+```nix
+programs.desktop-tui = {
+  enable = true;
+  daemon.enable = true;
+};
+```
+
+The daemon runs as a systemd user service (`systemd.user.services.desktop-tui-daemon`), restarts on failure with a 2-second delay, and joins the user's default systemd target.
 
 ### Manual Installation
 

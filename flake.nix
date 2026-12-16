@@ -21,11 +21,28 @@
               default = self.packages.${pkgs.system}.default;
               description = "The desktop-tui package to use";
             };
+
+            daemon = {
+              enable = lib.mkEnableOption "Run desktop-tui daemon as a systemd user service";
+            };
           };
 
-          config = lib.mkIf cfg.enable {
-            environment.systemPackages = [ cfg.package ];
-          };
+          config = lib.mkMerge [
+            (lib.mkIf cfg.enable {
+              environment.systemPackages = [ cfg.package ];
+            })
+            (lib.mkIf (cfg.enable && cfg.daemon.enable) {
+              systemd.user.services.desktop-tui-daemon = {
+                description = "Desktop TUI daemon";
+                wantedBy = [ "default.target" ];
+                serviceConfig = {
+                  ExecStart = "${cfg.package}/bin/desktop-tui daemon";
+                  Restart = "on-failure";
+                  RestartSec = "2";
+                };
+              };
+            })
+          ];
         };
     in
     flake-utils.lib.eachDefaultSystem (system:
