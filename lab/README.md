@@ -16,3 +16,9 @@ See [nixos-container/README.md](nixos-container/README.md).
 6. Fix one slice at a time; keep validators green (`scripts/validate-*.sh`).
 
 Host multiplexers (tmux/Screen) are optional. Prefer the container for “does the DE work.”
+
+## Stronger isolation (optional)
+
+On-demand Grok machines live at `~/Documents/Grokboxes` (MicroVM / QEMU / nspawn).
+Use those when a hard wall or GUI desktop is needed. Day-to-day Desktop_TUI IPC/TTY
+smoke stays on `dtui-lab` above.

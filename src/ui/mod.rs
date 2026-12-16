@@ -36,16 +36,31 @@ pub fn draw_status_bar(f: &mut Frame, area: Rect, theme: ThemeMode) {
 
     let now = Local::now();
     let time = now.format("%H:%M:%S").to_string();
-
-    let hostname = std::env::var("HOSTNAME").unwrap_or_else(|_| "localhost".to_string());
-
+    let hostname = crate::sys::hostname();
     let mark = "◇";
 
-    let generation_info = crate::sys::get_nixos_generation()
-        .map(|g| format!(" [{}]", g))
-        .unwrap_or_default();
+    let load = crate::sys::loadavg_1()
+        .map(|l| format!("{:.2}", l))
+        .unwrap_or_else(|| "?".into());
+    let mem = crate::sys::mem_used_total_mib()
+        .map(|(u, t)| format!("{}/{}M", u, t))
+        .unwrap_or_else(|| "?M".into());
+    let generation = crate::sys::get_nixos_generation().unwrap_or_default();
 
-    let status_text = format!(" {} | {} | {}{} ", mark, hostname, time, generation_info);
+    // ◇ | host | HH:MM:SS | load | mem | gen N
+    let mut status_text = format!(" {} | {} | {} | {} | {} ", mark, hostname, time, load, mem);
+    if !generation.is_empty() {
+        status_text.push_str("| ");
+        status_text.push_str(&generation);
+        status_text.push(' ');
+    }
+
+    // Keep within the bar width (truncate with ellipsis).
+    let max = area.width as usize;
+    if max > 1 && status_text.chars().count() > max {
+        let trimmed: String = status_text.chars().take(max.saturating_sub(1)).collect();
+        status_text = format!("{}…", trimmed);
+    }
 
     let paragraph = Paragraph::new(status_text)
         .style(Theme::style_bar(theme))
