@@ -10,6 +10,7 @@ pub enum AppMode {
     ConfirmExit,
     Prefix,
     Switcher,
+    SystemInfo,
 }
 
 #[derive(Debug, Clone)]
@@ -67,6 +68,53 @@ pub fn draw_status_bar(f: &mut Frame, area: Rect, theme: ThemeMode) {
         .alignment(Alignment::Left);
 
     f.render_widget(paragraph, area);
+}
+
+pub fn system_info_panel_rect(full: Rect) -> Rect {
+    let width = 50u16.min(full.width.saturating_sub(4)).max(20);
+    let height = 9u16.min(full.height.saturating_sub(4)).max(7);
+    let x = full.x + (full.width.saturating_sub(width)) / 2;
+    let y = full.y + (full.height.saturating_sub(height)) / 2;
+    Rect { x, y, width, height }
+}
+
+pub fn draw_system_info(f: &mut Frame, full: Rect, theme: ThemeMode) {
+    let area = system_info_panel_rect(full);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" ◇ System ")
+        .border_style(Theme::style_accent(theme))
+        .style(Theme::style_panel(theme));
+
+    f.render_widget(Clear, area);
+    f.render_widget(block.clone(), area);
+
+    let inner = block.inner(area);
+
+    let hostname = crate::sys::hostname();
+    let loadavg = crate::sys::loadavg_1()
+        .map(|l| format!("{:.2}", l))
+        .unwrap_or_else(|| "?".to_string());
+    let (mem_used, mem_total) = crate::sys::mem_used_total_mib()
+        .map(|(u, t)| (u, t))
+        .unwrap_or((0, 0));
+    let nixos_gen = crate::sys::get_nixos_generation()
+        .unwrap_or_else(|| "n/a".to_string());
+
+    let lines = vec![
+        Line::raw(format!("Host: {}", hostname)).style(Theme::style_text(theme)),
+        Line::raw(format!("Load: {}", loadavg)).style(Theme::style_text(theme)),
+        Line::raw(format!("Memory: {}/{}M", mem_used, mem_total)).style(Theme::style_text(theme)),
+        Line::raw(format!("NixOS: {}", nixos_gen)).style(Theme::style_text(theme)),
+        Line::raw("").style(Theme::style_text(theme)),
+        Line::raw("Esc / click outside to close").style(Theme::style_accent(theme)),
+    ];
+
+    let paragraph = Paragraph::new(lines)
+        .style(Theme::style_text(theme))
+        .alignment(Alignment::Left);
+    f.render_widget(paragraph, inner);
 }
 
 pub fn draw_workspace(

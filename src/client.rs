@@ -269,6 +269,12 @@ impl Client {
             AppMode::ConfirmExit => self.handle_exit_key(key).await?,
             AppMode::Prefix => self.handle_prefix_key(key).await?,
             AppMode::Switcher => self.handle_switcher_key(key).await?,
+            AppMode::SystemInfo => {
+                use crossterm::event::KeyCode;
+                if key.code == KeyCode::Esc {
+                    self.mode = AppMode::Normal;
+                }
+            }
             AppMode::Normal => {
                 if key.code == KeyCode::Tab && key.modifiers.contains(crossterm::event::KeyModifiers::ALT) {
                     self.mode = AppMode::Switcher;
@@ -599,6 +605,20 @@ impl Client {
             return Ok(());
         }
 
+        // Status bar (row 0) click to toggle SystemInfo
+        if matches!(
+            mouse.kind,
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)
+        ) && mouse.row == 0
+        {
+            if self.mode == AppMode::Normal || self.mode == AppMode::Prefix {
+                self.mode = AppMode::SystemInfo;
+            } else if self.mode == AppMode::SystemInfo {
+                self.mode = AppMode::Normal;
+            }
+            return Ok(());
+        }
+
         // Chrome: dock workspace clicks (client knows layout).
         if matches!(
             mouse.kind,
@@ -620,6 +640,34 @@ impl Client {
                 let mut json = serde_json::to_string(&msg)?;
                 json.push('\n');
                 self.tx.send(json.into_bytes())?;
+            }
+            return Ok(());
+        }
+
+        // SystemInfo click outside panel to close
+        if self.mode == AppMode::SystemInfo {
+            if matches!(
+                mouse.kind,
+                crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)
+            ) {
+                let panel = ui::system_info_panel_rect(Rect {
+                    x: 0,
+                    y: 0,
+                    width: cols,
+                    height: rows,
+                });
+                if mouse.column >= panel.x
+                    && mouse.column < panel.x + panel.width
+                    && mouse.row >= panel.y
+                    && mouse.row < panel.y + panel.height
+                {
+                    // Click inside panel: no-op
+                    return Ok(());
+                } else {
+                    // Click outside: close
+                    self.mode = AppMode::Normal;
+                    return Ok(());
+                }
             }
             return Ok(());
         }
@@ -828,6 +876,9 @@ impl Client {
                     .collect();
                 drop(state);
                 ui::draw_switcher(f, size, &windows, self.switcher_selected, theme);
+            }
+            AppMode::SystemInfo => {
+                ui::draw_system_info(f, size, theme);
             }
             AppMode::Normal | AppMode::Prefix => {}
         }
