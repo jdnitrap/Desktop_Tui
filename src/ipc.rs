@@ -14,6 +14,11 @@ pub struct SerializedMouseEvent {
     pub row: u16,
     pub button: u8,
     pub kind: String,
+    /// Terminal size from the attach client (for pane hit-testing).
+    #[serde(default)]
+    pub cols: u16,
+    #[serde(default)]
+    pub rows: u16,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

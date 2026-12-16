@@ -292,6 +292,26 @@ impl Client {
         Ok(())
     }
 
+    async fn confirm_launcher_selection(&mut self) -> Result<()> {
+        if let Some(app) = self.launcher_matches.get(self.launcher_selected) {
+            if app.kind == crate::config::AppKind::Gui {
+                eprintln!("No graphical display backend yet");
+            } else {
+                let msg = ClientMessage::Launch {
+                    command: app.command.clone(),
+                    args: app.args.clone(),
+                };
+                let mut json = serde_json::to_string(&msg)?;
+                json.push('\n');
+                self.tx.send(json.into_bytes())?;
+            }
+        }
+        self.mode = AppMode::Normal;
+        self.launcher_input.clear();
+        self.launcher_selected = 0;
+        Ok(())
+    }
+
     async fn handle_launcher_key(&mut self, key: crossterm::event::KeyEvent) -> Result<()> {
         use crossterm::event::KeyCode;
 
@@ -302,22 +322,7 @@ impl Client {
                 self.launcher_selected = 0;
             }
             KeyCode::Enter => {
-                if let Some(app) = self.launcher_matches.get(self.launcher_selected) {
-                    if app.kind == crate::config::AppKind::Gui {
-                        eprintln!("No graphical display backend yet");
-                    } else {
-                        let msg = ClientMessage::Launch {
-                            command: app.command.clone(),
-                            args: app.args.clone(),
-                        };
-                        let mut json = serde_json::to_string(&msg)?;
-                        json.push('\n');
-                        self.tx.send(json.into_bytes())?;
-                    }
-                }
-                self.mode = AppMode::Normal;
-                self.launcher_input.clear();
-                self.launcher_selected = 0;
+                self.confirm_launcher_selection().await?;
             }
             KeyCode::Up => {
                 if self.launcher_selected > 0 {
@@ -568,6 +573,59 @@ impl Client {
     }
 
     async fn handle_mouse(&mut self, mouse: crossterm::event::MouseEvent) -> Result<()> {
+        let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
+        if rows < 3 {
+            return Ok(());
+        }
+
+        // Chrome: dock workspace clicks (client knows layout).
+        if matches!(
+            mouse.kind,
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)
+        ) && mouse.row + 1 == rows
+        {
+            // Dock draws four 3-column slots: `[1]` / ` 2 ` …
+            let slot = (mouse.column / 3) as usize;
+            if slot < 4 {
+                if let Ok(mut s) = self.state.lock() {
+                    s.active_workspace = slot;
+                }
+                let digit = (b'1' + slot as u8) as char;
+                let msg = ClientMessage::Key(SerializedKeyEvent {
+                    key_code: digit.to_string(),
+                    modifiers: crossterm::event::KeyModifiers::CONTROL.bits(),
+                    kind: "Press".to_string(),
+                });
+                let mut json = serde_json::to_string(&msg)?;
+                json.push('\n');
+                self.tx.send(json.into_bytes())?;
+            }
+            return Ok(());
+        }
+
+        // Launcher scroll / click while open.
+        if self.mode == AppMode::Launcher {
+            match mouse.kind {
+                crossterm::event::MouseEventKind::ScrollUp => {
+                    if self.launcher_selected > 0 {
+                        self.launcher_selected -= 1;
+                    }
+                    return Ok(());
+                }
+                crossterm::event::MouseEventKind::ScrollDown => {
+                    if self.launcher_selected + 1 < self.launcher_matches.len() {
+                        self.launcher_selected += 1;
+                    }
+                    return Ok(());
+                }
+                crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left) => {
+                    self.confirm_launcher_selection().await?;
+                    return Ok(());
+                }
+                _ => return Ok(()),
+            }
+        }
+
         let (button, kind) = match mouse.kind {
             crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left) => (0, "Down"),
             crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Right) => (2, "Down"),
@@ -583,11 +641,14 @@ impl Client {
             _ => return Ok(()),
         };
 
+        // Include terminal size so the daemon can hit-test panes correctly.
         let msg = ClientMessage::Mouse(SerializedMouseEvent {
             column: mouse.column,
             row: mouse.row,
             button,
             kind: kind.to_string(),
+            cols,
+            rows,
         });
         let mut json = serde_json::to_string(&msg)?;
         json.push('\n');

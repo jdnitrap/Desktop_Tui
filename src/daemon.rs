@@ -297,31 +297,29 @@ async fn handle_client(
                             }
                         }
                         ClientMessage::Mouse(mouse) => {
-                            let mut wm_guard = wm.lock().await;
-                            let windows = &wm_guard.workspaces[wm_guard.active_workspace];
-                            
-                            let (x, y, w, h) = if !windows.is_empty() {
-                                let total_width = 80u16;
-                                let total_height = 24u16;
-                                let pane_width = total_width / windows.len() as u16;
-                                let pane_idx = (mouse.column / pane_width).min(windows.len() as u16 - 1) as usize;
-                                let x_start = (pane_idx as u16) * pane_width;
-                                (x_start, 1, pane_width, total_height - 2)
-                            } else {
-                                (0, 0, 0, 0)
-                            };
-                            
-                            if mouse.column >= x && mouse.column < x + w && mouse.row >= y && mouse.row < y + h {
-                                let local_x = mouse.column - x;
-                                let _local_y = mouse.row - y;
-                                
-                                let pane_width = w / windows.len().max(1) as u16;
-                                let pane_idx = (local_x / pane_width).min(windows.len().saturating_sub(1) as u16) as usize;
-                                
-                                if pane_idx < windows.len() {
-                                    wm_guard.focus_window(pane_idx);
-                                }
+                            // Only left-button press focuses panes; scroll/drag ignored here.
+                            if mouse.kind != "Down" || mouse.button != 0 {
+                                continue;
                             }
+                            let mut wm_guard = wm.lock().await;
+                            let (term_cols, term_rows) = if mouse.cols >= 3 && mouse.rows >= 3 {
+                                (mouse.cols, mouse.rows)
+                            } else {
+                                wm_guard.last_size
+                            };
+                            // Match client chrome: status row 0, dock last row.
+                            if mouse.row == 0 || mouse.row + 1 >= term_rows {
+                                drop(wm_guard);
+                                continue;
+                            }
+                            let n = wm_guard.workspaces[wm_guard.active_workspace].len();
+                            if n == 0 {
+                                drop(wm_guard);
+                                continue;
+                            }
+                            let pane_width = (term_cols / n as u16).max(1);
+                            let pane_idx = (mouse.column / pane_width).min(n as u16 - 1) as usize;
+                            wm_guard.focus_window(pane_idx);
                         }
                         ClientMessage::QueryPs => {
                             let entries = make_ps_response(&wm).await;
