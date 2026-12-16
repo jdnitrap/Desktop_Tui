@@ -232,6 +232,32 @@ programs.desktop-tui = {
 
 The daemon runs as a systemd user service (`systemd.user.services.desktop-tui-daemon`), restarts on failure with a 2-second delay, and joins the user's default systemd target.
 
+## Home Manager Integration
+
+Desktop TUI can also be installed and configured via Home Manager. The module provides the same options as the NixOS module but installs to the user's profile and systemd user services.
+
+### Using the Home Manager Module
+
+Add `desktop-tui` to your Home Manager flake inputs and import the module:
+
+```nix
+# in your home-manager configuration
+imports = [ inputs.desktop-tui.homeManagerModules.default ];
+
+programs.desktop-tui = {
+  enable = true;
+  daemon.enable = true;
+};
+```
+
+### Home Manager Module Options
+
+- `programs.desktop-tui.enable` — Enable Desktop TUI (adds package to `home.packages`)
+- `programs.desktop-tui.package` — Override which package to use (defaults to flake's package)
+- `programs.desktop-tui.daemon.enable` — Run Desktop TUI daemon as a systemd user service (defaults to `false`)
+
+The module installs Desktop TUI into your user profile and optionally manages the daemon as a systemd user service.
+
 ### Manual Installation
 
 ```bash

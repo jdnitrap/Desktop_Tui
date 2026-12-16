@@ -44,6 +44,47 @@
             })
           ];
         };
+
+      desktopTuiHomeModule = { config, lib, pkgs, ... }:
+        let
+          cfg = config.programs.desktop-tui;
+        in
+        {
+          options.programs.desktop-tui = {
+            enable = lib.mkEnableOption "Desktop TUI - TTY desktop shell";
+
+            package = lib.mkOption {
+              type = lib.types.package;
+              default = self.packages.${pkgs.system}.default;
+              description = "The desktop-tui package to use";
+            };
+
+            daemon = {
+              enable = lib.mkEnableOption "Run desktop-tui daemon as a systemd user service";
+            };
+          };
+
+          config = lib.mkMerge [
+            (lib.mkIf cfg.enable {
+              home.packages = [ cfg.package ];
+            })
+            (lib.mkIf (cfg.enable && cfg.daemon.enable) {
+              systemd.user.services.desktop-tui-daemon = {
+                Unit = {
+                  Description = "Desktop TUI daemon";
+                };
+                Service = {
+                  ExecStart = "${cfg.package}/bin/desktop-tui daemon";
+                  Restart = "on-failure";
+                  RestartSec = "2";
+                };
+                Install = {
+                  WantedBy = [ "default.target" ];
+                };
+              };
+            })
+          ];
+        };
     in
     flake-utils.lib.eachDefaultSystem (system:
       let
@@ -93,5 +134,7 @@
     ) // {
       nixosModules.default = desktopTuiModule;
       nixosModules.desktop-tui = desktopTuiModule;
+      homeManagerModules.default = desktopTuiHomeModule;
+      homeManagerModules.desktop-tui = desktopTuiHomeModule;
     };
 }
