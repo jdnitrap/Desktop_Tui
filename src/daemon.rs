@@ -78,6 +78,7 @@ impl Daemon {
 
     pub async fn run(&self) -> Result<()> {
         let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
+        let (notify_tx, _notify_rx) = tokio::sync::broadcast::channel::<String>(32);
 
         // Spawn periodic save task
         let wm = self.wm.clone();
@@ -107,8 +108,9 @@ impl Daemon {
                             let wm = self.wm.clone();
                             let theme = self.theme.clone();
                             let shutdown_tx = shutdown_tx.clone();
+                            let notify_tx = notify_tx.clone();
                             tokio::spawn(async move {
-                                let _ = handle_client(socket, wm, theme, shutdown_tx).await;
+                                let _ = handle_client(socket, wm, theme, shutdown_tx, notify_tx).await;
                             });
                         }
                         Err(e) => {
@@ -144,341 +146,331 @@ async fn handle_client(
     wm: Arc<Mutex<WindowManager>>,
     theme: Arc<Mutex<ThemeMode>>,
     shutdown_tx: tokio::sync::watch::Sender<bool>,
+    notify_tx: tokio::sync::broadcast::Sender<String>,
 ) -> Result<()> {
     let (reader, writer) = socket.into_split();
     let mut reader = BufReader::new(reader);
     let mut writer = writer;
 
-    // Greeting is Attached only. Pushing a full StateUpdate (with grids) here
-    // blocked CLI tools like `ps`/`launch` on a multi-MB write. UI clients send
-    // Sync after Attached to receive state.
     write_daemon_msg(&mut writer, &DaemonMessage::Attached).await?;
 
-    // Handle client messages
+    let mut notify_rx = notify_tx.subscribe();
+
     let mut line = String::new();
     loop {
-        line.clear();
-        match reader.read_line(&mut line).await? {
-            0 => break,
-            _ => {
-                if let Ok(msg) = serde_json::from_str::<ClientMessage>(&line) {
-                    match msg {
-                        ClientMessage::Sync => {
-                            if let Some(text) = take_any_clipboard(&wm).await {
-                                write_daemon_msg(
-                                    &mut writer,
-                                    &DaemonMessage::Clipboard { text },
-                                )
-                                .await?;
-                            }
-                            let state = make_daemon_state(&wm, &theme).await;
-                            write_daemon_msg(
-                                &mut writer,
-                                &DaemonMessage::StateUpdate(state),
-                            )
-                            .await?;
-                            continue;
-                        }
-                        ClientMessage::Detach => break,
-                        ClientMessage::Shutdown => {
-                            let _ = save_daemon_state(&wm, &theme).await;
-                            let _ = shutdown_tx.send(true);
-                            let _ = write_daemon_msg(
-                                &mut writer,
-                                &DaemonMessage::Error("shutting down".to_string()),
-                            )
-                            .await;
-                            break;
-                        }
-                        ClientMessage::Launch { command, args } => {
-                            let title = if args.is_empty() {
-                                command.clone()
-                            } else {
-                                format!("{} {}", command, args.join(" "))
-                            };
-                            // Open the PTY before taking the wm lock so concurrent
-                            // CLI clients (`ps`) are not blocked on spawn I/O.
-                            let spawn_result =
-                                crate::pty::PtyPane::new_with_command(&command, &args).await;
-                            match spawn_result {
-                                Ok(pty_pane) => {
-                                    let mut wm_guard = wm.lock().await;
-                                    wm_guard.adopt_window(&title, &command, &args, pty_pane);
-                                }
-                                Err(e) => {
+        tokio::select! {
+            read_result = reader.read_line(&mut line) => {
+                match read_result? {
+                    0 => break,
+                    _ => {
+                        if let Ok(msg) = serde_json::from_str::<ClientMessage>(&line) {
+                            match msg {
+                                ClientMessage::Sync => {
+                                    if let Some(text) = take_any_clipboard(&wm).await {
+                                        write_daemon_msg(
+                                            &mut writer,
+                                            &DaemonMessage::Clipboard { text },
+                                        )
+                                        .await?;
+                                    }
+                                    let state = make_daemon_state(&wm, &theme).await;
                                     write_daemon_msg(
                                         &mut writer,
-                                        &DaemonMessage::Error(e.to_string()),
+                                        &DaemonMessage::StateUpdate(state),
                                     )
                                     .await?;
                                     continue;
                                 }
-                            }
-                            // PsResponse for CLI `launch`; then fall through so UI
-                            // clients also get a StateUpdate (do not `continue`).
-                            let entries = make_ps_response(&wm).await;
-                            write_daemon_msg(&mut writer, &DaemonMessage::PsResponse(entries))
-                                .await?;
-                        }
-                        ClientMessage::Key(ser_key) => {
-                            use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-
-                            let code = match ser_key.key_code.as_str() {
-                                "Null" => KeyCode::Null,
-                                "Esc" => KeyCode::Esc,
-                                "Backspace" => KeyCode::Backspace,
-                                "Enter" => KeyCode::Enter,
-                                "Left" => KeyCode::Left,
-                                "Right" => KeyCode::Right,
-                                "Up" => KeyCode::Up,
-                                "Down" => KeyCode::Down,
-                                "Home" => KeyCode::Home,
-                                "End" => KeyCode::End,
-                                "PageUp" => KeyCode::PageUp,
-                                "PageDown" => KeyCode::PageDown,
-                                "Tab" => KeyCode::Tab,
-                                "Delete" => KeyCode::Delete,
-                                "Insert" => KeyCode::Insert,
-                                s if s.starts_with("F") => {
-                                    if let Ok(n) = s[1..].parse::<u8>() {
-                                        KeyCode::F(n)
+                                ClientMessage::Detach => break,
+                                ClientMessage::Shutdown => {
+                                    let _ = save_daemon_state(&wm, &theme).await;
+                                    let _ = shutdown_tx.send(true);
+                                    let _ = write_daemon_msg(
+                                        &mut writer,
+                                        &DaemonMessage::Error("shutting down".to_string()),
+                                    )
+                                    .await;
+                                    break;
+                                }
+                                ClientMessage::Launch { command, args } => {
+                                    let title = if args.is_empty() {
+                                        command.clone()
                                     } else {
-                                        KeyCode::Null
-                                    }
-                                }
-                                s if s.len() == 1 => KeyCode::Char(s.chars().next().unwrap()),
-                                _ => KeyCode::Null,
-                            };
-
-                            let modifiers = KeyModifiers::from_bits_truncate(ser_key.modifiers);
-
-                            let mut should_send_to_pty = true;
-                            let mut wm_guard = wm.lock().await;
-
-                            match code {
-                                KeyCode::Tab => {
-                                    if modifiers.contains(KeyModifiers::SHIFT) {
-                                        wm_guard.focus_prev();
-                                        should_send_to_pty = false;
-                                    } else if !modifiers.contains(KeyModifiers::ALT | KeyModifiers::CONTROL) {
-                                        wm_guard.focus_next();
-                                        should_send_to_pty = false;
-                                    }
-                                }
-                                KeyCode::Char('w') if modifiers.contains(KeyModifiers::CONTROL) => {
-                                    wm_guard.close_focused();
-                                    should_send_to_pty = false;
-                                }
-                                KeyCode::Char(c @ '1'..='4') if modifiers.contains(KeyModifiers::CONTROL) => {
-                                    let ws_idx = (c as usize) - ('1' as usize);
-                                    wm_guard.switch_workspace(ws_idx);
-                                    should_send_to_pty = false;
-                                }
-                                KeyCode::Char('m') if modifiers.contains(KeyModifiers::ALT) => {
-                                    wm_guard.cycle_layout();
-                                    should_send_to_pty = false;
-                                }
-                                // Ctrl+t only — bare 't' must reach the PTY (typing).
-                                KeyCode::Char('t') if modifiers.contains(KeyModifiers::CONTROL) => {
-                                    let mut theme_guard = theme.lock().await;
-                                    *theme_guard = match *theme_guard {
-                                        ThemeMode::Night => ThemeMode::Print,
-                                        ThemeMode::Print => ThemeMode::Night,
+                                        format!("{} {}", command, args.join(" "))
                                     };
-                                    // Do not call save_daemon_state here: it locks `wm`
-                                    // again while `wm_guard` is still held (deadlock).
-                                    should_send_to_pty = false;
+                                    let spawn_result =
+                                        crate::pty::PtyPane::new_with_command(&command, &args).await;
+                                    match spawn_result {
+                                        Ok(pty_pane) => {
+                                            let mut wm_guard = wm.lock().await;
+                                            wm_guard.adopt_window(&title, &command, &args, pty_pane);
+                                        }
+                                        Err(e) => {
+                                            write_daemon_msg(
+                                                &mut writer,
+                                                &DaemonMessage::Error(e.to_string()),
+                                            )
+                                            .await?;
+                                            continue;
+                                        }
+                                    }
+                                    let entries = make_ps_response(&wm).await;
+                                    write_daemon_msg(&mut writer, &DaemonMessage::PsResponse(entries))
+                                        .await?;
                                 }
-                                _ => {}
-                            }
+                                ClientMessage::Key(ser_key) => {
+                                    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-                            drop(wm_guard);
+                                    let code = match ser_key.key_code.as_str() {
+                                        "Null" => KeyCode::Null,
+                                        "Esc" => KeyCode::Esc,
+                                        "Backspace" => KeyCode::Backspace,
+                                        "Enter" => KeyCode::Enter,
+                                        "Left" => KeyCode::Left,
+                                        "Right" => KeyCode::Right,
+                                        "Up" => KeyCode::Up,
+                                        "Down" => KeyCode::Down,
+                                        "Home" => KeyCode::Home,
+                                        "End" => KeyCode::End,
+                                        "PageUp" => KeyCode::PageUp,
+                                        "PageDown" => KeyCode::PageDown,
+                                        "Tab" => KeyCode::Tab,
+                                        "Delete" => KeyCode::Delete,
+                                        "Insert" => KeyCode::Insert,
+                                        s if s.starts_with("F") => {
+                                            if let Ok(n) = s[1..].parse::<u8>() {
+                                                KeyCode::F(n)
+                                            } else {
+                                                KeyCode::Null
+                                            }
+                                        }
+                                        s if s.len() == 1 => KeyCode::Char(s.chars().next().unwrap()),
+                                        _ => KeyCode::Null,
+                                    };
 
-                            if should_send_to_pty {
-                                let key = KeyEvent::new(code, modifiers);
-                                if let Some(window) = wm.lock().await.get_focused_window() {
-                                    let _ = window.pty_pane.send_key(key).await;
+                                    let modifiers = KeyModifiers::from_bits_truncate(ser_key.modifiers);
+
+                                    let mut should_send_to_pty = true;
+                                    let mut wm_guard = wm.lock().await;
+
+                                    match code {
+                                        KeyCode::Tab => {
+                                            if modifiers.contains(KeyModifiers::SHIFT) {
+                                                wm_guard.focus_prev();
+                                                should_send_to_pty = false;
+                                            } else if !modifiers.contains(KeyModifiers::ALT | KeyModifiers::CONTROL) {
+                                                wm_guard.focus_next();
+                                                should_send_to_pty = false;
+                                            }
+                                        }
+                                        KeyCode::Char('w') if modifiers.contains(KeyModifiers::CONTROL) => {
+                                            wm_guard.close_focused();
+                                            should_send_to_pty = false;
+                                        }
+                                        KeyCode::Char(c @ '1'..='4') if modifiers.contains(KeyModifiers::CONTROL) => {
+                                            let ws_idx = (c as usize) - ('1' as usize);
+                                            wm_guard.switch_workspace(ws_idx);
+                                            should_send_to_pty = false;
+                                        }
+                                        KeyCode::Char('m') if modifiers.contains(KeyModifiers::ALT) => {
+                                            wm_guard.cycle_layout();
+                                            should_send_to_pty = false;
+                                        }
+                                        KeyCode::Char('t') if modifiers.contains(KeyModifiers::CONTROL) => {
+                                            let mut theme_guard = theme.lock().await;
+                                            *theme_guard = match *theme_guard {
+                                                ThemeMode::Night => ThemeMode::Print,
+                                                ThemeMode::Print => ThemeMode::Night,
+                                            };
+                                            should_send_to_pty = false;
+                                        }
+                                        _ => {}
+                                    }
+
+                                    drop(wm_guard);
+
+                                    if should_send_to_pty {
+                                        let key = KeyEvent::new(code, modifiers);
+                                        if let Some(window) = wm.lock().await.get_focused_window() {
+                                            let _ = window.pty_pane.send_key(key).await;
+                                        }
+                                        continue;
+                                    }
                                 }
-                                // PTY echo arrives via client Sync; skip heavy StateUpdate.
-                                continue;
-                            }
-                        }
-                        ClientMessage::Mouse(mouse) => {
-                            let mut wm_guard = wm.lock().await;
-                            let (term_cols, term_rows) = if mouse.cols >= 3 && mouse.rows >= 3 {
-                                (mouse.cols, mouse.rows)
-                            } else {
-                                wm_guard.last_size
-                            };
-                            // Match client chrome: status row 0, dock last row.
-                            let in_workspace = mouse.row > 0 && mouse.row + 1 < term_rows;
+                                ClientMessage::Mouse(mouse) => {
+                                    let mut wm_guard = wm.lock().await;
+                                    let (term_cols, term_rows) = if mouse.cols >= 3 && mouse.rows >= 3 {
+                                        (mouse.cols, mouse.rows)
+                                    } else {
+                                        wm_guard.last_size
+                                    };
+                                    let in_workspace = mouse.row > 0 && mouse.row + 1 < term_rows;
 
-                            // Workspace box for pane hit-testing
-                            let ws_y = 1u16;
-                            let ws_h = term_rows.saturating_sub(2);
-                            let ws_w = term_cols;
+                                    let ws_y = 1u16;
+                                    let ws_h = term_rows.saturating_sub(2);
+                                    let ws_w = term_cols;
 
-                            // Handle scroll events: forward to focused pane if over workspace.
-                            // Client sends ScrollUp=button 4, ScrollDown=button 3.
-                            if mouse.kind == "Scroll" && in_workspace {
-                                let scroll_code = match mouse.button {
-                                    4 => 64u16, // ScrollUp
-                                    3 => 65u16, // ScrollDown
-                                    _ => {
+                                    if mouse.kind == "Scroll" && in_workspace {
+                                        let scroll_code = match mouse.button {
+                                            4 => 64u16,
+                                            3 => 65u16,
+                                            _ => {
+                                                drop(wm_guard);
+                                                continue;
+                                            }
+                                        };
+                                        let n = wm_guard.workspaces[wm_guard.active_workspace].len();
+                                        if n > 0 {
+                                            let (_pane_idx, col, row) = match wm_guard.layout {
+                                                crate::wm::TileLayout::HSplit if n >= 2 => {
+                                                    let h = (ws_h / n as u16).max(1);
+                                                    let idx = ((mouse.row.saturating_sub(ws_y)) / h)
+                                                        .min(n as u16 - 1) as usize;
+                                                    let pane_top = ws_y + idx as u16 * h;
+                                                    let local_row =
+                                                        mouse.row.saturating_sub(pane_top) + 1;
+                                                    (idx, mouse.column + 1, local_row)
+                                                }
+                                                crate::wm::TileLayout::VSplit if n >= 2 => {
+                                                    let w = (ws_w / n as u16).max(1);
+                                                    let idx = (mouse.column / w).min(n as u16 - 1)
+                                                        as usize;
+                                                    let pane_left = idx as u16 * w;
+                                                    let local_col =
+                                                        mouse.column.saturating_sub(pane_left) + 1;
+                                                    (idx, local_col, mouse.row)
+                                                }
+                                                _ => (0usize, mouse.column + 1, mouse.row),
+                                            };
+
+                                            let seq = format!("\x1b[<{};{};{}M", scroll_code, col, row);
+                                            if let Some(window) = wm_guard.get_focused_window() {
+                                                let _ = window.pty_pane.send_bytes(seq.as_bytes()).await;
+                                            }
+                                        }
                                         drop(wm_guard);
                                         continue;
                                     }
-                                };
-                                let n = wm_guard.workspaces[wm_guard.active_workspace].len();
-                                if n > 0 {
-                                    // Compute pane index and local scroll coordinates based on layout
-                                    // Pane-under-pointer geometry for SGR coords; bytes still
-                                    // go to the focused window (scroll policy unchanged).
-                                    let (_pane_idx, col, row) = match wm_guard.layout {
+
+                                    if mouse.kind != "Down" || mouse.button != 0 {
+                                        drop(wm_guard);
+                                        continue;
+                                    }
+
+                                    if !in_workspace {
+                                        drop(wm_guard);
+                                        continue;
+                                    }
+
+                                    let n = wm_guard.workspaces[wm_guard.active_workspace].len();
+                                    if n == 0 {
+                                        drop(wm_guard);
+                                        continue;
+                                    }
+
+                                    match wm_guard.layout {
                                         crate::wm::TileLayout::HSplit if n >= 2 => {
                                             let h = (ws_h / n as u16).max(1);
-                                            let idx = ((mouse.row.saturating_sub(ws_y)) / h)
-                                                .min(n as u16 - 1) as usize;
-                                            let pane_top = ws_y + idx as u16 * h;
-                                            let local_row =
-                                                mouse.row.saturating_sub(pane_top) + 1;
-                                            (idx, mouse.column + 1, local_row)
+                                            let pane_idx =
+                                                ((mouse.row.saturating_sub(ws_y)) / h)
+                                                    .min(n as u16 - 1) as usize;
+                                            wm_guard.focus_window(pane_idx);
                                         }
                                         crate::wm::TileLayout::VSplit if n >= 2 => {
                                             let w = (ws_w / n as u16).max(1);
-                                            let idx = (mouse.column / w).min(n as u16 - 1)
-                                                as usize;
-                                            let pane_left = idx as u16 * w;
-                                            let local_col =
-                                                mouse.column.saturating_sub(pane_left) + 1;
-                                            (idx, local_col, mouse.row)
+                                            let pane_idx = (mouse.column / w).min(n as u16 - 1) as usize;
+                                            wm_guard.focus_window(pane_idx);
                                         }
-                                        _ => (0usize, mouse.column + 1, mouse.row),
-                                    };
-
-                                    let seq = format!("\x1b[<{};{};{}M", scroll_code, col, row);
-                                    if let Some(window) = wm_guard.get_focused_window() {
-                                        let _ = window.pty_pane.send_bytes(seq.as_bytes()).await;
+                                        crate::wm::TileLayout::Single if n >= 2 => {
+                                            drop(wm_guard);
+                                            continue;
+                                        }
+                                        _ => {
+                                            wm_guard.focus_window(0);
+                                        }
                                     }
                                 }
-                                drop(wm_guard);
-                                continue;
-                            }
-
-                            // Left-button press focuses panes; other button events ignored.
-                            if mouse.kind != "Down" || mouse.button != 0 {
-                                drop(wm_guard);
-                                continue;
-                            }
-
-                            if !in_workspace {
-                                drop(wm_guard);
-                                continue;
-                            }
-
-                            let n = wm_guard.workspaces[wm_guard.active_workspace].len();
-                            if n == 0 {
-                                drop(wm_guard);
-                                continue;
-                            }
-
-                            // Compute pane index based on layout
-                            match wm_guard.layout {
-                                crate::wm::TileLayout::HSplit if n >= 2 => {
-                                    let h = (ws_h / n as u16).max(1);
-                                    let pane_idx =
-                                        ((mouse.row.saturating_sub(ws_y)) / h)
-                                            .min(n as u16 - 1) as usize;
-                                    wm_guard.focus_window(pane_idx);
+                                ClientMessage::QueryPs => {
+                                    let entries = make_ps_response(&wm).await;
+                                    write_daemon_msg(&mut writer, &DaemonMessage::PsResponse(entries))
+                                        .await?;
+                                    continue;
                                 }
-                                crate::wm::TileLayout::VSplit if n >= 2 => {
-                                    let w = (ws_w / n as u16).max(1);
-                                    let pane_idx = (mouse.column / w).min(n as u16 - 1) as usize;
-                                    wm_guard.focus_window(pane_idx);
+                                ClientMessage::DumpGrid => {
+                                    let cells = make_grid_dump(&wm).await;
+                                    write_daemon_msg(&mut writer, &DaemonMessage::GridDump(cells))
+                                        .await?;
+                                    continue;
                                 }
-                                crate::wm::TileLayout::Single if n >= 2 => {
-                                    // Single layout: don't change focus
+                                ClientMessage::Resize { cols, rows } => {
+                                    let mut wm_guard = wm.lock().await;
+                                    wm_guard.last_size = (cols.max(2), rows.max(2));
+                                    let ws = wm_guard.active_workspace;
+                                    let n = wm_guard.workspaces[ws].len().max(1) as u16;
+                                    let (per_cols, per_rows) = match wm_guard.layout {
+                                        crate::wm::TileLayout::VSplit if n >= 2 => {
+                                            ((cols / n).max(2), rows.max(2))
+                                        }
+                                        crate::wm::TileLayout::HSplit if n >= 2 => {
+                                            (cols.max(2), (rows / n).max(2))
+                                        }
+                                        _ => (cols.max(2), rows.max(2)),
+                                    };
+                                    for window in wm_guard.workspaces[ws].iter_mut() {
+                                        let _ = window.pty_pane.resize(per_cols, per_rows);
+                                    }
                                     drop(wm_guard);
                                     continue;
                                 }
-                                _ => {
-                                    // n == 1 or other: focus the window anyway
-                                    wm_guard.focus_window(0);
+                                ClientMessage::Paste { text } => {
+                                    let mut wm_guard = wm.lock().await;
+                                    if let Some(window) = wm_guard.get_focused_window() {
+                                        let _ = window.pty_pane.send_bytes(text.as_bytes()).await;
+                                    }
+                                    continue;
+                                }
+                                ClientMessage::Notify { text } => {
+                                    let _ = notify_tx.send(text);
+                                    write_daemon_msg(&mut writer, &DaemonMessage::NotifyAck).await?;
+                                    continue;
+                                }
+                                ClientMessage::FocusWindow {
+                                    workspace_idx,
+                                    window_idx,
+                                } => {
+                                    let mut wm_guard = wm.lock().await;
+                                    if workspace_idx < wm_guard.workspaces.len()
+                                        && window_idx < wm_guard.workspaces[workspace_idx].len()
+                                    {
+                                        wm_guard.active_workspace = workspace_idx;
+                                        wm_guard.focus_window(window_idx);
+                                    }
+                                    drop(wm_guard);
                                 }
                             }
-                        }
-                        ClientMessage::QueryPs => {
-                            let entries = make_ps_response(&wm).await;
-                            write_daemon_msg(&mut writer, &DaemonMessage::PsResponse(entries))
-                                .await?;
-                            continue;
-                        }
-                        ClientMessage::DumpGrid => {
-                            let cells = make_grid_dump(&wm).await;
-                            write_daemon_msg(&mut writer, &DaemonMessage::GridDump(cells))
-                                .await?;
-                            continue;
-                        }
-                        ClientMessage::Resize { cols, rows } => {
-                            let mut wm_guard = wm.lock().await;
-                            wm_guard.last_size = (cols.max(2), rows.max(2));
-                            let ws = wm_guard.active_workspace;
-                            let n = wm_guard.workspaces[ws].len().max(1) as u16;
-                            // Client sends the full pane content size for a single
-                            // tile; split across windows when tiled.
-                            let (per_cols, per_rows) = match wm_guard.layout {
-                                crate::wm::TileLayout::VSplit if n >= 2 => {
-                                    ((cols / n).max(2), rows.max(2))
-                                }
-                                crate::wm::TileLayout::HSplit if n >= 2 => {
-                                    (cols.max(2), (rows / n).max(2))
-                                }
-                                _ => (cols.max(2), rows.max(2)),
-                            };
-                            for window in wm_guard.workspaces[ws].iter_mut() {
-                                let _ = window.pty_pane.resize(per_cols, per_rows);
-                            }
-                            drop(wm_guard);
-                            // Winsize only; next Sync picks up the redraw.
-                            continue;
-                        }
-                        ClientMessage::Paste { text } => {
-                            let mut wm_guard = wm.lock().await;
-                            if let Some(window) = wm_guard.get_focused_window() {
-                                let _ = window.pty_pane.send_bytes(text.as_bytes()).await;
-                            }
-                            continue;
-                        }
-                        ClientMessage::FocusWindow {
-                            workspace_idx,
-                            window_idx,
-                        } => {
-                            let mut wm_guard = wm.lock().await;
-                            if workspace_idx < wm_guard.workspaces.len()
-                                && window_idx < wm_guard.workspaces[workspace_idx].len()
-                            {
-                                wm_guard.active_workspace = workspace_idx;
-                                // focus_window uses active_workspace — set workspace first.
-                                wm_guard.focus_window(window_idx);
-                            }
-                            drop(wm_guard);
-                            // fall through to StateUpdate
-                        }
-                    }
 
-                    // Send updated state (WM / launch / theme changes).
-                    let state = make_daemon_state(&wm, &theme).await;
-                    write_daemon_msg(&mut writer, &DaemonMessage::StateUpdate(state)).await?;
+                            let state = make_daemon_state(&wm, &theme).await;
+                            write_daemon_msg(&mut writer, &DaemonMessage::StateUpdate(state)).await?;
+                        }
+                        line.clear();
+                    }
+                }
+            }
+            notify_result = notify_rx.recv() => {
+                match notify_result {
+                    Ok(text) => {
+                        write_daemon_msg(&mut writer, &DaemonMessage::Notification { text }).await?;
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
             }
         }
     }
 
-    // Save session on detach
     let _ = save_daemon_state(&wm, &theme).await;
     Ok(())
 }
-
 /// Write one JSON line to the client; time out so a stuck attach cannot wedge the task.
 async fn write_daemon_msg(
     writer: &mut tokio::net::unix::OwnedWriteHalf,

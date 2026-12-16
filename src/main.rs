@@ -45,6 +45,14 @@ async fn main() -> Result<()> {
             }
             launch_command(args[2..].to_vec()).await?;
         }
+        Some("msg") => {
+            let text = args[2..].join(" ");
+            if text.is_empty() {
+                eprintln!("usage: desktop-tui msg <text...>");
+                std::process::exit(2);
+            }
+            msg_command(text).await?;
+        }
         _ => {
             ensure_daemon_process().await?;
             let mut client = client::Client::new().await?;
@@ -290,5 +298,55 @@ async fn dump_grid_command() -> Result<()> {
     } else {
         eprintln!("Invalid dump-grid response");
         std::process::exit(1);
+    }
+}
+
+async fn msg_command(text: String) -> Result<()> {
+    let socket_path = daemon::socket_path()?;
+
+    if !socket_path.exists() {
+        eprintln!("Daemon not running");
+        std::process::exit(1);
+    }
+
+    let socket = match UnixStream::connect(&socket_path).await {
+        Ok(s) => s,
+        Err(_) => {
+            eprintln!("Could not connect to daemon");
+            std::process::exit(1);
+        }
+    };
+
+    let (reader, mut writer) = socket.into_split();
+    let mut reader = BufReader::new(reader);
+
+    // Drain Attached
+    let mut line = String::new();
+    reader.read_line(&mut line).await?;
+
+    let msg = ipc::ClientMessage::Notify { text };
+    let mut json = serde_json::to_string(&msg)?;
+    json.push('\n');
+    writer.write_all(json.as_bytes()).await?;
+    writer.flush().await?;
+
+    line.clear();
+    match reader.read_line(&mut line).await {
+        Ok(0) => {
+            eprintln!("Daemon connection closed");
+            std::process::exit(1);
+        }
+        Ok(_) => {
+            if let Ok(ipc::DaemonMessage::NotifyAck) = serde_json::from_str::<ipc::DaemonMessage>(&line) {
+                Ok(())
+            } else {
+                eprintln!("Invalid response from daemon");
+                std::process::exit(1);
+            }
+        }
+        Err(e) => {
+            eprintln!("Error reading daemon response: {}", e);
+            std::process::exit(1);
+        }
     }
 }

@@ -42,6 +42,8 @@ pub enum ClientMessage {
         workspace_idx: usize,
         window_idx: usize,
     },
+    /// Send a notification toast to all attach clients.
+    Notify { text: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,6 +84,8 @@ pub enum DaemonMessage {
     Error(String),
     GridDump(Vec<GridCell>),
     Clipboard { text: String },
+    Notification { text: String },
+    NotifyAck,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

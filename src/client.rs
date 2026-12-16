@@ -31,6 +31,7 @@ pub struct Client {
     prefix_active: bool,
     switcher_selected: usize,
     last_clipboard: Arc<Mutex<Option<String>>>,
+    notification: Arc<Mutex<Option<crate::ui::Notification>>>,
 }
 
 impl Client {
@@ -68,6 +69,9 @@ impl Client {
         let last_clipboard = Arc::new(Mutex::new(None));
         let clipboard_clone = last_clipboard.clone();
 
+        let notification = Arc::new(Mutex::new(None));
+        let notification_clone = notification.clone();
+
         // Spawn reader task
         tokio::spawn(async move {
             let mut reader = reader;
@@ -91,6 +95,11 @@ impl Client {
                                     let _ = write!(std::io::stdout(), "{}", seq);
                                     let _ = std::io::stdout().flush();
                                     *clipboard_clone.lock().unwrap() = Some(text);
+                                }
+                                DaemonMessage::Notification { text } => {
+                                    if let Ok(mut n) = notification_clone.lock() {
+                                        *n = Some(crate::ui::Notification::new(text));
+                                    }
                                 }
                                 _ => {}
                             }
@@ -158,6 +167,7 @@ impl Client {
             prefix_active: false,
             switcher_selected: 0,
             last_clipboard,
+            notification,
         })
     }
 
@@ -820,6 +830,17 @@ impl Client {
                 ui::draw_switcher(f, size, &windows, self.switcher_selected, theme);
             }
             AppMode::Normal | AppMode::Prefix => {}
+        }
+
+        // Draw notification if present and not expired
+        if let Ok(mut n) = self.notification.lock() {
+            if let Some(notification) = n.as_ref() {
+                if !notification.is_expired() {
+                    ui::draw_notification(f, size, notification, theme);
+                } else {
+                    *n = None;
+                }
+            }
         }
     }
 
