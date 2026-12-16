@@ -251,4 +251,12 @@ mod tests {
         let lines = vt.visible_text();
         assert!(lines[1].starts_with("XYZ"), "{:?}", lines[1]);
     }
+
+    #[test]
+    fn osc_52_clipboard_via_event_listener() {
+        let mut vt = AlacrittyVt::new(80, 24);
+        // OSC 52 ; c ; base64("hi") BEL  — base64("hi") = "aGk="
+        vt.process_bytes(b"\x1b]52;c;aGk=\x07");
+        assert_eq!(vt.take_clipboard(), Some("hi".to_string()));
+    }
 }
