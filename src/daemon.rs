@@ -176,6 +176,10 @@ async fn handle_client(
                         if let Ok(msg) = serde_json::from_str::<ClientMessage>(&raw) {
                             match msg {
                                 ClientMessage::Sync => {
+                                    let bells = drain_bells(&wm).await;
+                                    for text in bells {
+                                        let _ = notify_tx.send(text);
+                                    }
                                     if let Some(text) = take_any_clipboard(&wm).await {
                                         write_daemon_msg(
                                             &mut writer,
@@ -524,6 +528,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                             id: w.id.clone(),
                             title,
                             focused: true,
+                            attention: w.attention,
                             screen_buffer: None,
                             grid: w.pty_pane.get_grid(),
                         }
@@ -532,6 +537,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                             id: w.id.clone(),
                             title,
                             focused: false,
+                            attention: w.attention,
                             screen_buffer: w.pty_pane.get_screen_buffer(),
                             grid: None,
                         }
@@ -622,6 +628,24 @@ async fn take_any_clipboard(wm: &Arc<Mutex<WindowManager>>) -> Option<String> {
         }
     }
     None
+}
+
+/// Drain BEL from every PTY. Mark attention. Return toast strings "Bell: {title}".
+async fn drain_bells(wm: &Arc<Mutex<WindowManager>>) -> Vec<String> {
+    let mut bells = Vec::new();
+    let mut wm_guard = wm.lock().await;
+
+    for workspace in &mut wm_guard.workspaces {
+        for window in workspace {
+            if window.pty_pane.take_bell() {
+                window.attention = true;
+                let title = window.title.clone();
+                bells.push(format!("Bell: {}", title));
+            }
+        }
+    }
+
+    bells
 }
 
 async fn save_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<ThemeMode>>) -> Result<()> {

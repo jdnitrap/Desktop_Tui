@@ -194,6 +194,10 @@ impl PtyPane {
         self.terminal.lock().ok().and_then(|t| t.take_clipboard())
     }
 
+    pub fn take_bell(&self) -> bool {
+        self.terminal.lock().ok().map(|t| t.take_bell()).unwrap_or(false)
+    }
+
     pub fn is_dead(&self) -> bool {
         self.dead
     }

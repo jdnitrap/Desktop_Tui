@@ -13,6 +13,7 @@ pub enum AppMode {
     SystemInfo,
     Tray,
     ClipboardHistory,
+    NotificationCenter,
 }
 
 #[derive(Debug, Clone)]
@@ -282,7 +283,7 @@ pub fn draw_workspace(
     _focused: bool,
     theme: ThemeMode,
 ) {
-    draw_pane(f, area, pty_pane, true, "bash", theme);
+    draw_pane(f, area, pty_pane, true, false, "bash", theme);
 }
 
 pub fn draw_pane(
@@ -290,6 +291,7 @@ pub fn draw_pane(
     area: Rect,
     pty_pane: &PtyPane,
     focused: bool,
+    attention: bool,
     title: &str,
     theme: ThemeMode,
 ) {
@@ -310,7 +312,13 @@ pub fn draw_pane(
     };
 
     // Draw title bar with focus mark
-    let focus_mark = if focused { "●" } else { "○" };
+    let focus_mark = if focused {
+        "●"
+    } else if attention {
+        "!"
+    } else {
+        "○"
+    };
     let title_text = format!(" {} {} [─][□][×]", focus_mark, title);
     let title_style = if focused {
         Theme::style_accent(theme)
@@ -468,6 +476,7 @@ pub fn draw_prefix_hint(f: &mut Frame, area: Rect, theme: ThemeMode) {
         Line::raw("l       — Cycle layout").style(Theme::style_text(theme)),
         Line::raw("t       — Toggle theme").style(Theme::style_text(theme)),
         Line::raw("v       — Clipboard history").style(Theme::style_text(theme)),
+        Line::raw("n       — Notification center").style(Theme::style_text(theme)),
         Line::raw("SPC/    — Open launcher").style(Theme::style_text(theme)),
         Line::raw("?       — Keep help open").style(Theme::style_text(theme)),
         Line::raw("Esc/q   — Exit prefix mode").style(Theme::style_text(theme)),
@@ -544,17 +553,39 @@ pub fn draw_switcher(f: &mut Frame, area: Rect, windows: &[String], selected: us
     f.render_widget(list, inner);
 }
 
-pub fn draw_dock(f: &mut Frame, area: Rect, active_workspace: usize, num_windows: usize, theme: ThemeMode) {
+pub fn draw_dock(
+    f: &mut Frame,
+    area: Rect,
+    active_workspace: usize,
+    num_windows: usize,
+    workspace_attention: &[bool],
+    theme: ThemeMode,
+) {
     let mut dock_text = String::new();
 
     // Workspace indicators
     for i in 0..4 {
+        let has_attention = workspace_attention.get(i).copied().unwrap_or(false);
+        let ws_char = (b'1' + i as u8) as char;
+        // Keep every workspace slot exactly 3 columns so dock click math (col/3) stays valid.
         if i == active_workspace {
-            dock_text.push('[');
-            dock_text.push((b'1' + i as u8) as char);
-            dock_text.push(']');
+            if has_attention {
+                dock_text.push('!');
+                dock_text.push(ws_char);
+                dock_text.push(']');
+            } else {
+                dock_text.push('[');
+                dock_text.push(ws_char);
+                dock_text.push(']');
+            }
+        } else if has_attention {
+            dock_text.push('!');
+            dock_text.push(ws_char);
+            dock_text.push(' ');
         } else {
-            dock_text.push_str(&format!(" {} ", (b'1' + i as u8) as char));
+            dock_text.push(' ');
+            dock_text.push(ws_char);
+            dock_text.push(' ');
         }
     }
 
@@ -605,4 +636,84 @@ pub fn draw_notification(f: &mut Frame, area: Rect, notification: &Notification,
         .wrap(Wrap { trim: true });
 
     f.render_widget(msg_para, inner);
+}
+
+pub fn notification_center_panel_rect(full: Rect) -> Rect {
+    let width = 60u16.min(full.width.saturating_sub(4)).max(30);
+    let height = 15u16.min(full.height.saturating_sub(4)).max(10);
+
+    let x = (full.width.saturating_sub(width)) / 2;
+    let y = (full.height.saturating_sub(height)) / 2;
+
+    Rect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+pub fn draw_notification_center(
+    f: &mut Frame,
+    area: Rect,
+    entries: &[String],
+    theme: ThemeMode,
+) {
+    let block = Block::default()
+        .title(" ◇ Notifications ")
+        .title_alignment(Alignment::Center)
+        .borders(Borders::ALL)
+        .border_style(Theme::style_accent(theme))
+        .style(Theme::style_panel(theme));
+
+    let inner = block.inner(area);
+    f.render_widget(Clear, area);
+    f.render_widget(block, area);
+
+    if entries.is_empty() {
+        let empty_para = Paragraph::new("(no notifications yet)")
+            .style(Theme::style_text(theme))
+            .alignment(Alignment::Center);
+        f.render_widget(empty_para, inner);
+    } else {
+        let lines: Vec<Line> = entries
+            .iter()
+            .take(inner.height.saturating_sub(2) as usize)
+            .map(|entry| {
+                let truncated = if entry.len() > inner.width as usize {
+                    format!(
+                        "{}…",
+                        entry
+                            .chars()
+                            .take(inner.width.saturating_sub(1) as usize)
+                            .collect::<String>()
+                    )
+                } else {
+                    entry.clone()
+                };
+                Line::raw(truncated).style(Theme::style_text(theme))
+            })
+            .collect();
+
+        let list_para = Paragraph::new(lines);
+        let list_area = Rect {
+            x: inner.x,
+            y: inner.y,
+            width: inner.width,
+            height: inner.height.saturating_sub(1),
+        };
+        f.render_widget(list_para, list_area);
+
+        let footer = "Esc close · prefix n";
+        let footer_para = Paragraph::new(footer)
+            .style(Theme::style_accent(theme))
+            .alignment(Alignment::Center);
+        let footer_area = Rect {
+            x: inner.x,
+            y: inner.y + inner.height.saturating_sub(1),
+            width: inner.width,
+            height: 1,
+        };
+        f.render_widget(footer_para, footer_area);
+    }
 }

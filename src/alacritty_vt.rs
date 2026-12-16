@@ -25,6 +25,7 @@ impl Dimensions for Size {
 struct DtuiListener {
     title: Arc<Mutex<Option<String>>>,
     clipboard: Arc<Mutex<Option<String>>>,
+    bell: Arc<Mutex<bool>>,
 }
 
 impl EventListener for DtuiListener {
@@ -40,6 +41,11 @@ impl EventListener for DtuiListener {
                     *g = Some(text);
                 }
             }
+            Event::Bell => {
+                if let Ok(mut g) = self.bell.lock() {
+                    *g = true;
+                }
+            }
             _ => {}
         }
     }
@@ -51,6 +57,7 @@ pub struct AlacrittyVt {
     parser: ansi::Processor,
     title: Arc<Mutex<Option<String>>>,
     clipboard: Arc<Mutex<Option<String>>>,
+    bell: Arc<Mutex<bool>>,
 }
 
 impl AlacrittyVt {
@@ -61,9 +68,11 @@ impl AlacrittyVt {
         };
         let title = Arc::new(Mutex::new(None));
         let clipboard = Arc::new(Mutex::new(None));
+        let bell = Arc::new(Mutex::new(false));
         let listener = DtuiListener {
             title: title.clone(),
             clipboard: clipboard.clone(),
+            bell: bell.clone(),
         };
         let term = Term::new(Config::default(), &size, listener);
         Self {
@@ -71,6 +80,7 @@ impl AlacrittyVt {
             parser: ansi::Processor::new(),
             title,
             clipboard,
+            bell,
         }
     }
 
@@ -117,6 +127,14 @@ impl AlacrittyVt {
 
     pub fn take_clipboard(&self) -> Option<String> {
         self.clipboard.lock().ok().and_then(|mut g| g.take())
+    }
+
+    pub fn take_bell(&self) -> bool {
+        self.bell.lock().ok().map(|mut g| {
+            let v = *g;
+            *g = false;
+            v
+        }).unwrap_or(false)
     }
 
     pub fn to_terminal_grid(&self) -> crate::terminal::TerminalGrid {
@@ -258,5 +276,13 @@ mod tests {
         // OSC 52 ; c ; base64("hi") BEL  — base64("hi") = "aGk="
         vt.process_bytes(b"\x1b]52;c;aGk=\x07");
         assert_eq!(vt.take_clipboard(), Some("hi".to_string()));
+    }
+
+    #[test]
+    fn bel_sets_take_bell() {
+        let mut vt = AlacrittyVt::new(80, 24);
+        vt.process_bytes(b"\x07");
+        assert!(vt.take_bell());
+        assert!(!vt.take_bell());
     }
 }

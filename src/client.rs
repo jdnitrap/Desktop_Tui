@@ -34,6 +34,7 @@ pub struct Client {
     clipboard_history: Arc<Mutex<Vec<String>>>,
     clipboard_selected: usize,
     notification: Arc<Mutex<Option<crate::ui::Notification>>>,
+    notification_log: Arc<Mutex<Vec<String>>>,
 }
 
 fn has_graphical_display() -> bool {
@@ -79,6 +80,9 @@ impl Client {
         let notification = Arc::new(Mutex::new(None));
         let notification_clone = notification.clone();
 
+        let notification_log = Arc::new(Mutex::new(Vec::new()));
+        let notification_log_clone = notification_log.clone();
+
         // Spawn reader task
         tokio::spawn(async move {
             let mut reader = reader;
@@ -107,7 +111,11 @@ impl Client {
                                 }
                                 DaemonMessage::Notification { text } => {
                                     if let Ok(mut n) = notification_clone.lock() {
-                                        *n = Some(crate::ui::Notification::new(text));
+                                        *n = Some(crate::ui::Notification::new(text.clone()));
+                                    }
+                                    if let Ok(mut log) = notification_log_clone.lock() {
+                                        log.insert(0, text);
+                                        log.truncate(30);
                                     }
                                 }
                                 _ => {}
@@ -178,6 +186,7 @@ impl Client {
             clipboard_history,
             clipboard_selected: 0,
             notification,
+            notification_log,
         })
     }
 
@@ -318,6 +327,15 @@ impl Client {
                     _ => {}
                 }
             }
+            AppMode::NotificationCenter => {
+                use crossterm::event::KeyCode;
+                match key.code {
+                    KeyCode::Esc | KeyCode::Char('q') => {
+                        self.mode = AppMode::Normal;
+                    }
+                    _ => {}
+                }
+            }
             AppMode::Normal => {
                 if key.code == KeyCode::Tab && key.modifiers.contains(crossterm::event::KeyModifiers::ALT) {
                     self.mode = AppMode::Switcher;
@@ -381,14 +399,22 @@ impl Client {
                         .spawn()
                         .ok();
 
+                    let msg = format!("Started {}", app.name);
                     if let Ok(mut n) = self.notification.lock() {
-                        *n = Some(crate::ui::Notification::new(format!("Started {}", app.name)));
+                        *n = Some(crate::ui::Notification::new(msg.clone()));
+                    }
+                    if let Ok(mut log) = self.notification_log.lock() {
+                        log.insert(0, msg);
+                        log.truncate(30);
                     }
                 } else {
+                    let msg = "No graphical display (set WAYLAND_DISPLAY/DISPLAY or use a nested compositor later)".to_string();
                     if let Ok(mut n) = self.notification.lock() {
-                        *n = Some(crate::ui::Notification::new(
-                            "No graphical display (set WAYLAND_DISPLAY/DISPLAY or use a nested compositor later)".to_string()
-                        ));
+                        *n = Some(crate::ui::Notification::new(msg.clone()));
+                    }
+                    if let Ok(mut log) = self.notification_log.lock() {
+                        log.insert(0, msg);
+                        log.truncate(30);
                     }
                 }
             } else {
@@ -548,6 +574,10 @@ impl Client {
             KeyCode::Char('v') => {
                 self.clipboard_selected = 0;
                 self.mode = AppMode::ClipboardHistory;
+                self.prefix_active = false;
+            }
+            KeyCode::Char('n') => {
+                self.mode = AppMode::NotificationCenter;
                 self.prefix_active = false;
             }
             KeyCode::Char('?') => {
@@ -809,6 +839,34 @@ impl Client {
             return Ok(());
         }
 
+        // NotificationCenter click outside panel to close
+        if self.mode == AppMode::NotificationCenter {
+            if matches!(
+                mouse.kind,
+                crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)
+            ) {
+                let panel = ui::notification_center_panel_rect(Rect {
+                    x: 0,
+                    y: 0,
+                    width: cols,
+                    height: rows,
+                });
+                if mouse.column >= panel.x
+                    && mouse.column < panel.x + panel.width
+                    && mouse.row >= panel.y
+                    && mouse.row < panel.y + panel.height
+                {
+                    // Click inside panel: no-op
+                    return Ok(());
+                } else {
+                    // Click outside: close
+                    self.mode = AppMode::Normal;
+                    return Ok(());
+                }
+            }
+            return Ok(());
+        }
+
         // Launcher scroll / click while open.
         if self.mode == AppMode::Launcher {
             match mouse.kind {
@@ -974,6 +1032,13 @@ impl Client {
             height: 1,
         };
 
+        let workspace_attention: [bool; 4] = [
+            state.workspaces.get(0).map(|ws| ws.windows.iter().any(|w| w.attention)).unwrap_or(false),
+            state.workspaces.get(1).map(|ws| ws.windows.iter().any(|w| w.attention)).unwrap_or(false),
+            state.workspaces.get(2).map(|ws| ws.windows.iter().any(|w| w.attention)).unwrap_or(false),
+            state.workspaces.get(3).map(|ws| ws.windows.iter().any(|w| w.attention)).unwrap_or(false),
+        ];
+
         ui::draw_dock(
             f,
             dock_area,
@@ -983,6 +1048,7 @@ impl Client {
                 .get(state.active_workspace)
                 .map(|w| w.windows.len())
                 .unwrap_or(0),
+            &workspace_attention,
             theme,
         );
 
@@ -1030,6 +1096,12 @@ impl Client {
                     ui::draw_clipboard_history(f, size, &hist, self.clipboard_selected, theme);
                 }
             }
+            AppMode::NotificationCenter => {
+                if let Ok(log) = self.notification_log.lock() {
+                    let rect = ui::notification_center_panel_rect(size);
+                    ui::draw_notification_center(f, rect, &log, theme);
+                }
+            }
             AppMode::Normal | AppMode::Prefix => {}
         }
 
@@ -1063,7 +1135,13 @@ impl Client {
             height: 1,
         };
 
-        let focus_mark = if window.focused { "●" } else { "○" };
+        let focus_mark = if window.focused {
+            "●"
+        } else if window.attention {
+            "!"
+        } else {
+            "○"
+        };
         let title_text = format!(" {} {} [─][□][×]", focus_mark, window.title);
         let title_style = if window.focused {
             crate::theme::Theme::style_accent(theme)

@@ -21,6 +21,7 @@ pub struct ManagedWindow {
     pub command: String,
     pub pty_pane: PtyPane,
     pub focused: bool,
+    pub attention: bool,
 }
 
 pub struct WindowManager {
@@ -96,6 +97,7 @@ impl WindowManager {
             command: cmdline,
             pty_pane,
             focused: true,
+            attention: false,
         });
         self.update_layout();
     }
@@ -130,6 +132,7 @@ impl WindowManager {
             windows[focused_idx].focused = false;
             let next_idx = (focused_idx + 1) % windows.len();
             windows[next_idx].focused = true;
+            windows[next_idx].attention = false;
         }
     }
 
@@ -147,6 +150,7 @@ impl WindowManager {
                 focused_idx - 1
             };
             windows[prev_idx].focused = true;
+            windows[prev_idx].attention = false;
         }
     }
 
@@ -206,6 +210,9 @@ impl WindowManager {
         let windows = &mut self.workspaces[self.active_workspace];
         for (i, w) in windows.iter_mut().enumerate() {
             w.focused = i == idx;
+            if w.focused {
+                w.attention = false;
+            }
         }
     }
 

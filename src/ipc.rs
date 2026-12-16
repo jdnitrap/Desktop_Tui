@@ -59,6 +59,7 @@ pub struct WindowSnapshot {
     pub id: String,
     pub title: String,
     pub focused: bool,
+    pub attention: bool,
     pub screen_buffer: Option<String>,
     pub grid: Option<TerminalGrid>,
 }
