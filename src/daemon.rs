@@ -152,10 +152,7 @@ async fn handle_client(
     // Greeting is Attached only. Pushing a full StateUpdate (with grids) here
     // blocked CLI tools like `ps`/`launch` on a multi-MB write. UI clients send
     // Sync after Attached to receive state.
-    let msg = serde_json::to_string(&DaemonMessage::Attached)?;
-    writer.write_all(msg.as_bytes()).await?;
-    writer.write_all(b"\n").await?;
-    writer.flush().await?;
+    write_daemon_msg(&mut writer, &DaemonMessage::Attached).await?;
 
     // Handle client messages
     let mut line = String::new();
@@ -168,22 +165,22 @@ async fn handle_client(
                     match msg {
                         ClientMessage::Sync => {
                             let state = make_daemon_state(&wm, &theme).await;
-                            let msg = serde_json::to_string(&DaemonMessage::StateUpdate(state))?;
-                            writer.write_all(msg.as_bytes()).await?;
-                            writer.write_all(b"\n").await?;
-                            writer.flush().await?;
+                            write_daemon_msg(
+                                &mut writer,
+                                &DaemonMessage::StateUpdate(state),
+                            )
+                            .await?;
                             continue;
                         }
                         ClientMessage::Detach => break,
                         ClientMessage::Shutdown => {
                             let _ = save_daemon_state(&wm, &theme).await;
                             let _ = shutdown_tx.send(true);
-                            let msg = serde_json::to_string(&DaemonMessage::Error(
-                                "shutting down".to_string(),
-                            ))?;
-                            writer.write_all(msg.as_bytes()).await?;
-                            writer.write_all(b"\n").await?;
-                            writer.flush().await?;
+                            let _ = write_daemon_msg(
+                                &mut writer,
+                                &DaemonMessage::Error("shutting down".to_string()),
+                            )
+                            .await;
                             break;
                         }
                         ClientMessage::Launch { command, args } => {
@@ -192,25 +189,29 @@ async fn handle_client(
                             } else {
                                 format!("{} {}", command, args.join(" "))
                             };
-                            let spawn_result = {
-                                let mut wm_guard = wm.lock().await;
-                                wm_guard
-                                    .spawn_window_command(&title, &command, &args)
-                                    .await
-                            };
-                            if let Err(e) = spawn_result {
-                                let msg = serde_json::to_string(&DaemonMessage::Error(e.to_string()))?;
-                                writer.write_all(msg.as_bytes()).await?;
-                                writer.write_all(b"\n").await?;
-                                writer.flush().await?;
-                                continue;
+                            // Open the PTY before taking the wm lock so concurrent
+                            // CLI clients (`ps`) are not blocked on spawn I/O.
+                            let spawn_result =
+                                crate::pty::PtyPane::new_with_command(&command, &args).await;
+                            match spawn_result {
+                                Ok(pty_pane) => {
+                                    let mut wm_guard = wm.lock().await;
+                                    wm_guard.adopt_window(&title, &command, &args, pty_pane);
+                                }
+                                Err(e) => {
+                                    write_daemon_msg(
+                                        &mut writer,
+                                        &DaemonMessage::Error(e.to_string()),
+                                    )
+                                    .await?;
+                                    continue;
+                                }
                             }
+                            // PsResponse for CLI `launch`; then fall through so UI
+                            // clients also get a StateUpdate (do not `continue`).
                             let entries = make_ps_response(&wm).await;
-                            let msg = serde_json::to_string(&DaemonMessage::PsResponse(entries))?;
-                            writer.write_all(msg.as_bytes()).await?;
-                            writer.write_all(b"\n").await?;
-                            writer.flush().await?;
-                            continue;
+                            write_daemon_msg(&mut writer, &DaemonMessage::PsResponse(entries))
+                                .await?;
                         }
                         ClientMessage::Key(ser_key) => {
                             use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -270,14 +271,15 @@ async fn handle_client(
                                     wm_guard.cycle_layout();
                                     should_send_to_pty = false;
                                 }
-                                KeyCode::Char('t') if modifiers.is_empty() => {
+                                // Ctrl+t only — bare 't' must reach the PTY (typing).
+                                KeyCode::Char('t') if modifiers.contains(KeyModifiers::CONTROL) => {
                                     let mut theme_guard = theme.lock().await;
                                     *theme_guard = match *theme_guard {
                                         ThemeMode::Night => ThemeMode::Print,
                                         ThemeMode::Print => ThemeMode::Night,
                                     };
-                                    drop(theme_guard);
-                                    let _ = save_daemon_state(&wm, &theme).await;
+                                    // Do not call save_daemon_state here: it locks `wm`
+                                    // again while `wm_guard` is still held (deadlock).
                                     should_send_to_pty = false;
                                 }
                                 _ => {}
@@ -290,6 +292,8 @@ async fn handle_client(
                                 if let Some(window) = wm.lock().await.get_focused_window() {
                                     let _ = window.pty_pane.send_key(key).await;
                                 }
+                                // PTY echo arrives via client Sync; skip heavy StateUpdate.
+                                continue;
                             }
                         }
                         ClientMessage::Mouse(mouse) => {
@@ -321,30 +325,44 @@ async fn handle_client(
                         }
                         ClientMessage::QueryPs => {
                             let entries = make_ps_response(&wm).await;
-                            let msg = serde_json::to_string(&DaemonMessage::PsResponse(entries))?;
-                            writer.write_all(msg.as_bytes()).await?;
-                            writer.write_all(b"\n").await?;
-                            writer.flush().await?;
+                            write_daemon_msg(&mut writer, &DaemonMessage::PsResponse(entries))
+                                .await?;
                             continue;
                         }
                         ClientMessage::DumpGrid => {
                             let cells = make_grid_dump(&wm).await;
-                            let msg = serde_json::to_string(&DaemonMessage::GridDump(cells))?;
-                            writer.write_all(msg.as_bytes()).await?;
-                            writer.write_all(b"\n").await?;
-                            writer.flush().await?;
+                            write_daemon_msg(&mut writer, &DaemonMessage::GridDump(cells))
+                                .await?;
                             continue;
                         }
-                        ClientMessage::Resize { cols: _, rows: _ } => {
+                        ClientMessage::Resize { cols, rows } => {
+                            let mut wm_guard = wm.lock().await;
+                            wm_guard.last_size = (cols.max(2), rows.max(2));
+                            let ws = wm_guard.active_workspace;
+                            let n = wm_guard.workspaces[ws].len().max(1) as u16;
+                            // Client sends the full pane content size for a single
+                            // tile; split across windows when tiled.
+                            let (per_cols, per_rows) = match wm_guard.layout {
+                                crate::wm::TileLayout::VSplit if n >= 2 => {
+                                    ((cols / n).max(2), rows.max(2))
+                                }
+                                crate::wm::TileLayout::HSplit if n >= 2 => {
+                                    (cols.max(2), (rows / n).max(2))
+                                }
+                                _ => (cols.max(2), rows.max(2)),
+                            };
+                            for window in wm_guard.workspaces[ws].iter_mut() {
+                                let _ = window.pty_pane.resize(per_cols, per_rows);
+                            }
+                            drop(wm_guard);
+                            // Winsize only; next Sync picks up the redraw.
+                            continue;
                         }
                     }
 
-                    // Send updated state
+                    // Send updated state (WM / launch / theme changes).
                     let state = make_daemon_state(&wm, &theme).await;
-                    let msg = serde_json::to_string(&DaemonMessage::StateUpdate(state))?;
-                    writer.write_all(msg.as_bytes()).await?;
-                    writer.write_all(b"\n").await?;
-                    writer.flush().await?;
+                    write_daemon_msg(&mut writer, &DaemonMessage::StateUpdate(state)).await?;
                 }
             }
         }
@@ -353,6 +371,26 @@ async fn handle_client(
     // Save session on detach
     let _ = save_daemon_state(&wm, &theme).await;
     Ok(())
+}
+
+/// Write one JSON line to the client; time out so a stuck attach cannot wedge the task.
+async fn write_daemon_msg(
+    writer: &mut tokio::net::unix::OwnedWriteHalf,
+    msg: &DaemonMessage,
+) -> Result<()> {
+    let mut json = serde_json::to_string(msg)?;
+    json.push('\n');
+    match tokio::time::timeout(Duration::from_secs(3), async {
+        writer.write_all(json.as_bytes()).await?;
+        writer.flush().await?;
+        Ok::<(), std::io::Error>(())
+    })
+    .await
+    {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(e)) => Err(e.into()),
+        Err(_) => anyhow::bail!("client write timed out"),
+    }
 }
 
 async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<ThemeMode>>) -> DaemonState {
@@ -369,10 +407,14 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
             windows: windows
                 .iter()
                 .map(|w| {
+                    let title = w
+                        .pty_pane
+                        .get_osc_title()
+                        .unwrap_or_else(|| w.title.clone());
                     if w.focused {
                         WindowSnapshot {
                             id: w.id.clone(),
-                            title: w.title.clone(),
+                            title,
                             focused: true,
                             screen_buffer: None,
                             grid: w.pty_pane.get_grid(),
@@ -380,7 +422,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                     } else {
                         WindowSnapshot {
                             id: w.id.clone(),
-                            title: w.title.clone(),
+                            title,
                             focused: false,
                             screen_buffer: w.pty_pane.get_screen_buffer(),
                             grid: None,

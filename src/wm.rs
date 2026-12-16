@@ -27,6 +27,8 @@ pub struct WindowManager {
     pub workspaces: Vec<Vec<ManagedWindow>>,
     pub active_workspace: usize,
     pub layout: TileLayout,
+    /// Last client-reported content size (cols, rows) for new PTYs.
+    pub last_size: (u16, u16),
 }
 
 impl WindowManager {
@@ -40,6 +42,7 @@ impl WindowManager {
             workspaces,
             active_workspace: 0,
             layout: TileLayout::Single,
+            last_size: (80, 24),
         }
     }
 
@@ -55,8 +58,22 @@ impl WindowManager {
         args: &[String],
     ) -> Result<()> {
         let pty_pane = PtyPane::new_with_command(command, args).await?;
-        let id = Uuid::new_v4().to_string();
+        self.adopt_window(title, command, args, pty_pane);
+        Ok(())
+    }
 
+    /// Insert an already-opened PTY as a focused window (lock-friendly path).
+    pub fn adopt_window(
+        &mut self,
+        title: &str,
+        command: &str,
+        args: &[String],
+        mut pty_pane: PtyPane,
+    ) {
+        let (cols, rows) = self.last_size;
+        let _ = pty_pane.resize(cols, rows);
+
+        let id = Uuid::new_v4().to_string();
         let windows = &mut self.workspaces[self.active_workspace];
 
         for w in windows.iter_mut() {
@@ -69,7 +86,7 @@ impl WindowManager {
             format!("{} {}", command, args.join(" "))
         };
 
-        let window = ManagedWindow {
+        windows.push(ManagedWindow {
             id,
             title: if title.is_empty() {
                 cmdline.clone()
@@ -79,12 +96,8 @@ impl WindowManager {
             command: cmdline,
             pty_pane,
             focused: true,
-        };
-
-        windows.push(window);
+        });
         self.update_layout();
-
-        Ok(())
     }
 
     pub fn close_focused(&mut self) {

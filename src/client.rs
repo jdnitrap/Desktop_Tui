@@ -13,11 +13,14 @@ use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 
 pub struct Client {
     tx: mpsc::UnboundedSender<Vec<u8>>,
+    /// Shared with the writer task; used to flush Detach past a Sync backlog.
+    writer: Arc<tokio::sync::Mutex<OwnedWriteHalf>>,
     state: Arc<Mutex<DaemonState>>,
     running: bool,
     mode: AppMode,
@@ -95,8 +98,39 @@ impl Client {
 
         let all_apps = crate::config::Config::discover_apps().unwrap_or_default();
 
+        // Empty session: open a shell so attach is never a blank desk.
+        {
+            let empty = {
+                let s = state.lock().unwrap();
+                s.workspaces
+                    .get(s.active_workspace)
+                    .map(|ws| ws.windows.is_empty())
+                    .unwrap_or(true)
+            };
+            if empty {
+                let shell = std::env::var("SHELL").unwrap_or_else(|_| "bash".to_string());
+                let msg = ClientMessage::Launch {
+                    command: shell,
+                    args: vec![],
+                };
+                let mut json = serde_json::to_string(&msg)?;
+                json.push('\n');
+                tx.send(json.into_bytes())?;
+            }
+        }
+
+        // Tell the daemon the pane content size so bash gets a correct winsize.
+        if let Ok((cols, rows)) = crossterm::terminal::size() {
+            let (c, r) = content_size(cols, rows);
+            let msg = ClientMessage::Resize { cols: c, rows: r };
+            let mut json = serde_json::to_string(&msg)?;
+            json.push('\n');
+            let _ = tx.send(json.into_bytes());
+        }
+
         Ok(Client {
             tx,
+            writer,
             state,
             running: true,
             mode: AppMode::Normal,
@@ -107,6 +141,19 @@ impl Client {
             prefix_active: false,
             switcher_selected: 0,
         })
+    }
+
+    /// Send Detach and shut down the write half so the daemon sees EOF promptly
+    /// even if Sync messages are still queued on `tx`.
+    async fn detach_now(&mut self) -> Result<()> {
+        self.running = false;
+        let mut json = serde_json::to_string(&ClientMessage::Detach)?;
+        json.push('\n');
+        let mut w = self.writer.lock().await;
+        let _ = w.write_all(json.as_bytes()).await;
+        let _ = w.flush().await;
+        let _ = w.shutdown().await;
+        Ok(())
     }
 
     pub async fn run(&mut self) -> Result<()> {
@@ -127,6 +174,7 @@ impl Client {
     }
 
     async fn event_loop<B: Backend>(&mut self, terminal: &mut Terminal<B>) -> Result<()> {
+        let mut ticks_since_sync: u8 = 0;
         loop {
             terminal.draw(|f| self.draw(f))?;
 
@@ -134,7 +182,7 @@ impl Client {
                 break;
             }
 
-            if event::poll(Duration::from_millis(100))? {
+            if event::poll(Duration::from_millis(50))? {
                 match event::read()? {
                     Event::Key(key) => {
                         self.handle_key(key).await?;
@@ -142,7 +190,17 @@ impl Client {
                     Event::Mouse(mouse) => {
                         self.handle_mouse(mouse).await?;
                     }
+                    Event::Resize(cols, rows) => {
+                        self.send_resize(cols, rows)?;
+                    }
                     _ => {}
+                }
+            } else if self.running {
+                // Pull fresh PTY grids without requiring a keypress (~200ms).
+                ticks_since_sync = ticks_since_sync.wrapping_add(1);
+                if ticks_since_sync >= 4 {
+                    ticks_since_sync = 0;
+                    self.send_sync()?;
                 }
             }
         }
@@ -150,8 +208,29 @@ impl Client {
         Ok(())
     }
 
+    fn send_sync(&self) -> Result<()> {
+        let mut json = serde_json::to_string(&ClientMessage::Sync)?;
+        json.push('\n');
+        self.tx.send(json.into_bytes())?;
+        Ok(())
+    }
+
+    fn send_resize(&self, term_cols: u16, term_rows: u16) -> Result<()> {
+        let (cols, rows) = content_size(term_cols, term_rows);
+        let msg = ClientMessage::Resize { cols, rows };
+        let mut json = serde_json::to_string(&msg)?;
+        json.push('\n');
+        self.tx.send(json.into_bytes())?;
+        Ok(())
+    }
+
     async fn handle_key(&mut self, key: crossterm::event::KeyEvent) -> Result<()> {
-        use crossterm::event::KeyCode;
+        use crossterm::event::{KeyCode, KeyEventKind};
+
+        // Ignore key release/repeat so characters are not doubled or dropped.
+        if key.kind != KeyEventKind::Press {
+            return Ok(());
+        }
 
         if self.prefix_active {
             return self.handle_prefix_key(key).await;
@@ -188,18 +267,16 @@ impl Client {
                 }
 
                 if key.code == KeyCode::Char('d') && key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) {
-                    let msg = ClientMessage::Detach;
-                    let mut json = serde_json::to_string(&msg)?;
-                    json.push('\n');
-                    self.tx.send(json.into_bytes())?;
-                    self.running = false;
-                    return Ok(());
+                    return self.detach_now().await;
                 }
 
-                if key.code == KeyCode::Char('t') && key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) {
+                // Theme: Ctrl+t only (bare t must reach the shell for typing).
+                if key.code == KeyCode::Char('t')
+                    && key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL)
+                {
                     let msg = ClientMessage::Key(SerializedKeyEvent {
                         key_code: "t".to_string(),
-                        modifiers: 0,
+                        modifiers: crossterm::event::KeyModifiers::CONTROL.bits(),
                         kind: "Press".to_string(),
                     });
                     let mut json = serde_json::to_string(&msg)?;
@@ -292,7 +369,7 @@ impl Client {
         use crossterm::event::KeyCode;
 
         match key.code {
-            KeyCode::Char('c') => {
+            KeyCode::Char('c') | KeyCode::Enter => {
                 let msg = ClientMessage::Launch {
                     command: std::env::var("SHELL").unwrap_or_else(|_| "bash".to_string()),
                     args: vec![],
@@ -306,7 +383,7 @@ impl Client {
             KeyCode::Char('x') => {
                 let msg = ClientMessage::Key(SerializedKeyEvent {
                     key_code: "w".to_string(),
-                    modifiers: (crossterm::event::KeyModifiers::CONTROL).bits(),
+                    modifiers: crossterm::event::KeyModifiers::CONTROL.bits(),
                     kind: "Press".to_string(),
                 });
                 let mut json = serde_json::to_string(&msg)?;
@@ -316,9 +393,14 @@ impl Client {
                 self.mode = AppMode::Normal;
             }
             KeyCode::Char(c @ '1'..='4') => {
+                // Daemon expects Ctrl+1..4 with key_code equal to the digit.
+                let ws_idx = (c as u8 - b'1') as usize;
+                if let Ok(mut s) = self.state.lock() {
+                    s.active_workspace = ws_idx;
+                }
                 let msg = ClientMessage::Key(SerializedKeyEvent {
-                    key_code: "c".to_string(),
-                    modifiers: (crossterm::event::KeyModifiers::CONTROL).bits() | (c as u8 - b'1' + 1) as u8,
+                    key_code: c.to_string(),
+                    modifiers: crossterm::event::KeyModifiers::CONTROL.bits(),
                     kind: "Press".to_string(),
                 });
                 let mut json = serde_json::to_string(&msg)?;
@@ -326,6 +408,11 @@ impl Client {
                 self.tx.send(json.into_bytes())?;
                 self.prefix_active = false;
                 self.mode = AppMode::Normal;
+            }
+            KeyCode::Char('d') => {
+                self.prefix_active = false;
+                self.mode = AppMode::Normal;
+                return self.detach_now().await;
             }
             KeyCode::Char(' ') | KeyCode::Char('/') => {
                 self.mode = AppMode::Launcher;
@@ -337,7 +424,7 @@ impl Client {
             KeyCode::Char('l') => {
                 let msg = ClientMessage::Key(SerializedKeyEvent {
                     key_code: "m".to_string(),
-                    modifiers: (crossterm::event::KeyModifiers::ALT).bits(),
+                    modifiers: crossterm::event::KeyModifiers::ALT.bits(),
                     kind: "Press".to_string(),
                 });
                 let mut json = serde_json::to_string(&msg)?;
@@ -346,11 +433,29 @@ impl Client {
                 self.prefix_active = false;
                 self.mode = AppMode::Normal;
             }
+            KeyCode::Char('t') => {
+                let msg = ClientMessage::Key(SerializedKeyEvent {
+                    key_code: "t".to_string(),
+                    modifiers: crossterm::event::KeyModifiers::CONTROL.bits(),
+                    kind: "Press".to_string(),
+                });
+                let mut json = serde_json::to_string(&msg)?;
+                json.push('\n');
+                self.tx.send(json.into_bytes())?;
+                self.prefix_active = false;
+                self.mode = AppMode::Normal;
+            }
+            KeyCode::Char('?') => {
+                // Stay in prefix mode so the cheatsheet overlay remains visible.
+            }
             KeyCode::Esc | KeyCode::Char('q') => {
                 self.prefix_active = false;
                 self.mode = AppMode::Normal;
             }
-            _ => {}
+            _ => {
+                self.prefix_active = false;
+                self.mode = AppMode::Normal;
+            }
         }
 
         Ok(())
@@ -591,6 +696,16 @@ impl Client {
         }
     }
 
+}
+
+/// Pane inner size matching `draw_pane_snapshot`: status + dock + title + borders.
+fn content_size(term_cols: u16, term_rows: u16) -> (u16, u16) {
+    let cols = term_cols.saturating_sub(2).max(2);
+    let rows = term_rows.saturating_sub(5).max(2);
+    (cols, rows)
+}
+
+impl Client {
     fn draw_pane_snapshot(&self, f: &mut Frame, area: Rect, window: &crate::ipc::WindowSnapshot, theme: ThemeMode) {
         let title_area = Rect {
             x: area.x,

@@ -1,7 +1,7 @@
 use crate::terminal::{TerminalGrid, TerminalState};
 use anyhow::Result;
 use crossterm::event::KeyEvent;
-use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
@@ -9,6 +9,7 @@ use tokio::sync::mpsc;
 pub struct PtyPane {
     tx: mpsc::UnboundedSender<Vec<u8>>,
     terminal: Arc<Mutex<TerminalState>>,
+    master: Mutex<Box<dyn MasterPty + Send>>,
     child: Mutex<Option<Box<dyn portable_pty::Child + Send + Sync>>>,
     dead: bool,
     width: u16,
@@ -27,7 +28,7 @@ impl PtyPane {
         let pty_system = native_pty_system();
         let cols = 80u16;
         let rows = 24u16;
-        
+
         let pty_pair = pty_system.openpty(PtySize {
             rows,
             cols,
@@ -58,7 +59,7 @@ impl PtyPane {
                 match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
-                        if let Ok(mut term) = terminal_clone.lock() {
+                        if let Ok(term) = terminal_clone.lock() {
                             for &byte in &buf[..n] {
                                 term.process_byte(byte);
                             }
@@ -86,6 +87,7 @@ impl PtyPane {
         Ok(PtyPane {
             tx,
             terminal,
+            master: Mutex::new(pty_pair.master),
             child: Mutex::new(Some(child)),
             dead: false,
             width: cols,
@@ -142,16 +144,37 @@ impl PtyPane {
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) -> Result<()> {
+        let cols = cols.max(2);
+        let rows = rows.max(2);
+        if self.width == cols && self.height == rows {
+            return Ok(());
+        }
         self.width = cols;
         self.height = rows;
-        if let Ok(mut terminal) = self.terminal.lock() {
+        if let Ok(master) = self.master.lock() {
+            let _ = master.resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            });
+        }
+        if let Ok(terminal) = self.terminal.lock() {
             terminal.resize(cols as usize, rows as usize);
         }
         Ok(())
     }
 
+    pub fn size(&self) -> (u16, u16) {
+        (self.width, self.height)
+    }
+
     pub fn get_grid(&self) -> Option<TerminalGrid> {
         self.terminal.lock().ok().map(|t| t.get_grid())
+    }
+
+    pub fn get_osc_title(&self) -> Option<String> {
+        self.terminal.lock().ok().and_then(|t| t.get_title())
     }
 
     pub fn get_screen_buffer(&self) -> Option<String> {
