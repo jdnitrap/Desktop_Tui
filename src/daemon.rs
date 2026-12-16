@@ -494,10 +494,17 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
         })
         .collect();
 
+    let layout = match wm.layout {
+        crate::wm::TileLayout::Single => "single",
+        crate::wm::TileLayout::VSplit => "vsplit",
+        crate::wm::TileLayout::HSplit => "hsplit",
+    };
+
     DaemonState {
         workspaces,
         active_workspace: wm.active_workspace,
         theme: theme.to_string(),
+        layout: layout.to_string(),
     }
 }
 

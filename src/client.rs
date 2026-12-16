@@ -716,16 +716,54 @@ impl Client {
         };
 
         if let Some(workspace) = state.workspaces.get(state.active_workspace) {
-            for (idx, window) in workspace.windows.iter().enumerate() {
-                let pane_area = Rect {
-                    x: workspace_area.x + (idx as u16 * workspace_area.width / workspace.windows.len() as u16),
-                    y: workspace_area.y,
-                    width: workspace_area.width / workspace.windows.len() as u16,
-                    height: workspace_area.height,
-                };
-
-                // Draw pane from snapshot
-                self.draw_pane_snapshot(f, pane_area, window, theme);
+            let layout = state.layout.as_str();
+            let n = workspace.windows.len();
+            if n == 0 {
+                // No windows, draw nothing
+            } else if layout == "hsplit" && n >= 2 {
+                // Stack panes vertically with equal height
+                for (idx, window) in workspace.windows.iter().enumerate() {
+                    let h = workspace_area.height / n as u16;
+                    let y = workspace_area.y + idx as u16 * h;
+                    let height = if idx + 1 == n {
+                        workspace_area.y + workspace_area.height - y
+                    } else {
+                        h
+                    };
+                    let pane_area = Rect {
+                        x: workspace_area.x,
+                        y,
+                        width: workspace_area.width,
+                        height,
+                    };
+                    self.draw_pane_snapshot(f, pane_area, window, theme);
+                }
+            } else if layout == "vsplit" && n >= 2 {
+                // Equal width columns (remainder on last)
+                for (idx, window) in workspace.windows.iter().enumerate() {
+                    let w = workspace_area.width / n as u16;
+                    let x = workspace_area.x + idx as u16 * w;
+                    let width = if idx + 1 == n {
+                        workspace_area.x + workspace_area.width - x
+                    } else {
+                        w
+                    };
+                    let pane_area = Rect {
+                        x,
+                        y: workspace_area.y,
+                        width,
+                        height: workspace_area.height,
+                    };
+                    self.draw_pane_snapshot(f, pane_area, window, theme);
+                }
+            } else {
+                // Single layout or n < 2: draw only focused window in full area
+                let window = workspace
+                    .windows
+                    .iter()
+                    .find(|w| w.focused)
+                    .unwrap_or(&workspace.windows[0]);
+                self.draw_pane_snapshot(f, workspace_area, window, theme);
             }
         }
 

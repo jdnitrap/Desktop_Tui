@@ -71,6 +71,7 @@ pub struct DaemonState {
     pub workspaces: Vec<WorkspaceSnapshot>,
     pub active_workspace: usize,
     pub theme: String,
+    pub layout: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
