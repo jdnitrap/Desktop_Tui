@@ -10,6 +10,7 @@ use crossterm::{
 };
 use ratatui::prelude::*;
 use std::io::{self, Write};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -32,6 +33,11 @@ pub struct Client {
     switcher_selected: usize,
     last_clipboard: Arc<Mutex<Option<String>>>,
     notification: Arc<Mutex<Option<crate::ui::Notification>>>,
+}
+
+fn has_graphical_display() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some()
+        || std::env::var_os("DISPLAY").is_some()
 }
 
 impl Client {
@@ -329,7 +335,25 @@ impl Client {
     async fn confirm_launcher_selection(&mut self) -> Result<()> {
         if let Some(app) = self.launcher_matches.get(self.launcher_selected) {
             if app.kind == crate::config::AppKind::Gui {
-                eprintln!("No graphical display backend yet");
+                if has_graphical_display() {
+                    Command::new(&app.command)
+                        .args(&app.args)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .spawn()
+                        .ok();
+
+                    if let Ok(mut n) = self.notification.lock() {
+                        *n = Some(crate::ui::Notification::new(format!("Started {}", app.name)));
+                    }
+                } else {
+                    if let Ok(mut n) = self.notification.lock() {
+                        *n = Some(crate::ui::Notification::new(
+                            "No graphical display (set WAYLAND_DISPLAY/DISPLAY or use a nested compositor later)".to_string()
+                        ));
+                    }
+                }
             } else {
                 let msg = ClientMessage::Launch {
                     command: app.command.clone(),
