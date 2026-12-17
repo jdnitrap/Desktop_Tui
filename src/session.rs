@@ -11,6 +11,8 @@ pub struct SavedWindow {
     pub cwd: Option<String>,
     #[serde(default)]
     pub title_locked: bool,
+    #[serde(default)]
+    pub is_floating: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -70,12 +72,14 @@ mod tests {
             command: "/bin/bash".into(),
             cwd: Some("/tmp".into()),
             title_locked: false,
+            is_floating: false,
         };
         let json = serde_json::to_string(&window).unwrap();
         let back: SavedWindow = serde_json::from_str(&json).unwrap();
         assert_eq!(back.cwd.as_deref(), Some("/tmp"));
         assert_eq!(back.title, "bash");
         assert_eq!(back.title_locked, false);
+        assert_eq!(back.is_floating, false);
     }
 
     #[test]
@@ -85,11 +89,13 @@ mod tests {
             command: "/bin/bash".into(),
             cwd: None,
             title_locked: true,
+            is_floating: false,
         };
         let json = serde_json::to_string(&window).unwrap();
         let back: SavedWindow = serde_json::from_str(&json).unwrap();
         assert_eq!(back.title, "custom");
         assert_eq!(back.title_locked, true);
+        assert_eq!(back.is_floating, false);
     }
 
     #[test]
@@ -99,5 +105,30 @@ mod tests {
         let back: SavedWindow = serde_json::from_str(json).unwrap();
         assert_eq!(back.title, "bash");
         assert_eq!(back.title_locked, false); // defaults to false
+        assert_eq!(back.is_floating, false); // defaults to false
+    }
+
+    #[test]
+    fn saved_window_is_floating_round_trip() {
+        let window = SavedWindow {
+            title: "floating".into(),
+            command: "/bin/bash".into(),
+            cwd: None,
+            title_locked: false,
+            is_floating: true,
+        };
+        let json = serde_json::to_string(&window).unwrap();
+        let back: SavedWindow = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.title, "floating");
+        assert_eq!(back.is_floating, true);
+    }
+
+    #[test]
+    fn saved_window_is_floating_default() {
+        // Verify that old sessions without is_floating deserialize correctly
+        let json = r#"{"title":"bash","command":"/bin/bash","cwd":null,"title_locked":false}"#;
+        let back: SavedWindow = serde_json::from_str(json).unwrap();
+        assert_eq!(back.title, "bash");
+        assert_eq!(back.is_floating, false); // defaults to false
     }
 }

@@ -258,7 +258,7 @@ impl WindowManager {
         }
     }
 
-    fn update_layout(&mut self) {
+    pub fn update_layout(&mut self) {
         // Keep explicit layouts from ApplyLayout / cycle (monocle, master).
         match self.layout {
             TileLayout::Monocle | TileLayout::Master => return,

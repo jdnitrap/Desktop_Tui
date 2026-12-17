@@ -63,8 +63,14 @@ impl Daemon {
                                 w.title_locked = true;
                             }
                         }
+                        if window.is_floating {
+                            if let Some(w) = wm.workspaces[ws_idx].last_mut() {
+                                w.is_floating = true;
+                            }
+                        }
                     }
                 }
+                wm.update_layout();
             }
         }
         wm.switch_workspace(session.active_workspace);
@@ -1025,6 +1031,7 @@ async fn save_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                     command: w.command.clone(),
                     cwd: w.pty_pane.current_cwd(),
                     title_locked: w.title_locked,
+                    is_floating: w.is_floating,
                 })
                 .collect(),
         })

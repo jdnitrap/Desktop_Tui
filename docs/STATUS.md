@@ -13,7 +13,7 @@ See `README.md` for install and usage, `docs/LAYOUTS.md` for layout files, `CHAN
 - Daemon + thin client over Unix socket; apps survive detach
 - Multi-client attach (`MULTICLIENT_OK`)
 - Named sessions (`--session` / `DTUI_SESSION`)
-- Session restore: windows (title, command, cwd, `title_locked`), global tile layout string
+- Session restore: windows (title, command, cwd, `title_locked`, `is_floating`), global tile layout string
 - CLI: `daemon`, `attach`, `ps`, `kill`, `launch`, `msg`, `reload`, `broadcast`, `scratch`, `layout apply`, `dump-grid`
 
 ### Terminal / PTY
@@ -57,13 +57,13 @@ See `README.md` for install and usage, `docs/LAYOUTS.md` for layout files, `CHAN
 
 | Area | Works | Gap |
 |------|--------|-----|
-| Float | Toggle + hit-test + overlay | **Not** saved in `session.json`; no drag-move / edge-resize |
+| Float | Toggle + hit-test + overlay + session persist | No drag-move / edge-resize |
 | Layout files | Apply global enum | No real per-workspace layout map; no `default_layout` in config; CLI `--workspace` not implemented |
 | Hints | Config + prefix help | Hint row can disagree with daemon mouse / PTY `content_size` math |
 | gpm | Feature `gpm` probes `/dev/gpmdata` | Detection/log only — no protocol parse → mouse events |
 | GUI apps | Spawn when display exists | No nested compositor (cage/labwc) |
 | NixOS rebuild | Copy command string | No privileged rebuild/switch from the TUI |
-| Session restore | Layout + titles + cwd | Fresh processes (no full env/PTY resurrection); float flag lost |
+| Session restore | Layout + titles + cwd + float flag | Fresh processes (no full env/PTY resurrection) |
 | Tile size | Equal splits / master ratio | No keyboard or drag split-ratio adjust |
 
 ---
