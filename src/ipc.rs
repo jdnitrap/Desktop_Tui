@@ -83,6 +83,8 @@ pub enum ClientMessage {
     GrowSplit,
     /// Shrink the primary split ratio
     ShrinkSplit,
+    /// Switch active workspace (0-based index).
+    SwitchWorkspace(usize),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

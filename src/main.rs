@@ -119,6 +119,9 @@ async fn main() -> Result<()> {
         Some("scan-graphics") => {
             scan_graphics_command().await?;
         }
+        Some("state") => {
+            state_command().await?;
+        }
         _ => {
             ensure_daemon_process().await?;
             let mut client = client::Client::new().await?;
@@ -380,6 +383,58 @@ async fn dump_grid_command() -> Result<()> {
     }
 }
 
+async fn state_command() -> Result<()> {
+    let socket_path = daemon::socket_path()?;
+
+    if !socket_path.exists() {
+        eprintln!("Daemon not running");
+        std::process::exit(1);
+    }
+
+    let socket = match UnixStream::connect(&socket_path).await {
+        Ok(s) => s,
+        Err(_) => {
+            eprintln!("Could not connect to daemon");
+            std::process::exit(1);
+        }
+    };
+
+    let (reader, mut writer) = socket.into_split();
+    let mut reader = BufReader::new(reader);
+
+    let mut line = String::new();
+    reader.read_line(&mut line).await?; // Attached
+
+    let msg = ipc::ClientMessage::Sync;
+    let mut json = serde_json::to_string(&msg)?;
+    json.push('\n');
+    writer.write_all(json.as_bytes()).await?;
+    writer.flush().await?;
+
+    // Drain Clipboard/Notification until StateUpdate (plugin-abi helper rule).
+    for _ in 0..16 {
+        line.clear();
+        reader.read_line(&mut line).await?;
+        match serde_json::from_str::<ipc::DaemonMessage>(&line) {
+            Ok(ipc::DaemonMessage::StateUpdate(state)) => {
+                println!("{}", serde_json::to_string_pretty(&state)?);
+                return Ok(());
+            }
+            Ok(ipc::DaemonMessage::Clipboard { .. })
+            | Ok(ipc::DaemonMessage::Notification { .. }) => {
+                continue;
+            }
+            Ok(_) => continue,
+            Err(_) => {
+                eprintln!("Invalid state response: {}", line.trim());
+                std::process::exit(1);
+            }
+        }
+    }
+    eprintln!("No StateUpdate from daemon");
+    std::process::exit(1);
+}
+
 async fn msg_command(text: String) -> Result<()> {
     let socket_path = daemon::socket_path()?;
 
@@ -403,7 +458,11 @@ async fn msg_command(text: String) -> Result<()> {
     let mut line = String::new();
     reader.read_line(&mut line).await?;
 
-    let msg = ipc::ClientMessage::Notify { text };
+    // Plugin ABI: if `text` parses as ClientMessage JSON, send it; else Notify.
+    let msg = match serde_json::from_str::<ipc::ClientMessage>(&text) {
+        Ok(m) => m,
+        Err(_) => ipc::ClientMessage::Notify { text },
+    };
     let mut json = serde_json::to_string(&msg)?;
     json.push('\n');
     writer.write_all(json.as_bytes()).await?;
@@ -416,12 +475,14 @@ async fn msg_command(text: String) -> Result<()> {
             std::process::exit(1);
         }
         Ok(_) => {
-            if let Ok(ipc::DaemonMessage::NotifyAck) = serde_json::from_str::<ipc::DaemonMessage>(&line) {
+            // Notify → NotifyAck; other ClientMessages often StateUpdate / PsResponse / etc.
+            if serde_json::from_str::<ipc::DaemonMessage>(&line).is_ok()
+                || line.trim() == "\"Attached\""
+            {
                 return Ok(());
-            } else {
-                eprintln!("Invalid response from daemon");
-                std::process::exit(1);
             }
+            eprintln!("Invalid response from daemon: {}", line.trim());
+            std::process::exit(1);
         }
         Err(e) => {
             eprintln!("Error reading daemon response: {}", e);

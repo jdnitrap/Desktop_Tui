@@ -970,6 +970,13 @@ async fn handle_client(
                                     }
                                     drop(wm_guard);
                                 }
+                                ClientMessage::SwitchWorkspace(idx) => {
+                                    let mut wm_guard = wm.lock().await;
+                                    if idx < wm_guard.workspaces.len() {
+                                        wm_guard.switch_workspace(idx);
+                                    }
+                                    drop(wm_guard);
+                                }
                             }
 
                             let state = make_daemon_state(&wm, &theme).await;

@@ -788,3 +788,20 @@ bash scripts/validate-daemon.sh
 #    - Kill/cleanup works
 #    - No ban-list items found
 ```
+
+## Plugin ABI v0 — External Helpers
+
+Desktop TUI exposes a stable **plugin-abi-v0** contract for external helper scripts and tools. No plugin loader, no dynamic linking — just a JSON message protocol over a Unix socket.
+
+**Documentation:** See [`docs/PLUGIN_ABI.md`](docs/PLUGIN_ABI.md) for the full specification.
+
+**Example helper:** [`examples/dtui-plugin-workspace.sh`](examples/dtui-plugin-workspace.sh)  
+Demonstrates switching workspaces and launching apps using the plugin ABI.
+
+**CLI shortcuts** (no raw socket needed):
+- `desktop-tui state` — Get full daemon state as JSON
+- `desktop-tui msg <json>` — Send raw message
+- `desktop-tui launch <cmd>` — Spawn window
+- `desktop-tui ps` — List windows
+
+Helpers are for automation, scripting, and third-party integrations — extend Desktop TUI without modifying its code.

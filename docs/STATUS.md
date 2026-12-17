@@ -14,7 +14,8 @@ See `README.md` for install and usage, `docs/LAYOUTS.md` for layout files, `CHAN
 - Multi-client attach (`MULTICLIENT_OK`)
 - Named sessions (`--session` / `DTUI_SESSION`)
 - Session restore: windows (title, command, cwd, `title_locked`, `is_floating`), global tile layout string
-- CLI: `daemon`, `attach`, `ps`, `kill`, `launch`, `msg`, `reload`, `broadcast`, `scratch`, `layout apply`, `dump-grid`
+- CLI: `daemon`, `attach`, `ps`, `kill`, `launch`, `msg`, `reload`, `broadcast`, `scratch`, `layout apply`, `dump-grid`, `state`
+- Plugin ABI v0: stable JSON/socket contract for helpers; example workspace-switch helper
 
 ### Terminal / PTY
 - alacritty_terminal VT; locked `scripts/validate-terminal.sh`
@@ -73,7 +74,7 @@ See `README.md` for install and usage, `docs/LAYOUTS.md` for layout files, `CHAN
 
 - Nested Wayland/X for GUI-in-TTY
 - Kitty / Sixel **in-grid rendering** (detection + toast + `scan-graphics` CLI done; see Partial)
-- Plugin ABI / web client
+- Web client
 - Desktop icons / wallpaper widgets
 - Drag-to-resize tile edges
 - Shared multi-client cursor/presence

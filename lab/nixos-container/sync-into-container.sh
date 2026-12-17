@@ -26,7 +26,7 @@ if [[ "$status" != "up" ]]; then
   sleep 2
 fi
 
-sudo mkdir -p "$DEST/target/debug" "$DEST/scripts" "$DEST/src" "$DEST/lab/nixos-container"
+sudo mkdir -p "$DEST/target/debug" "$DEST/scripts" "$DEST/src" "$DEST/lab/nixos-container" "$DEST/examples" "$DEST/docs"
 sudo rsync -a "$HOST_REPO/target/debug/desktop-tui" "$DEST/target/debug/"
 sudo rsync -a "$HOST_REPO/scripts/" "$DEST/scripts/"
 sudo rsync -a "$HOST_REPO/src/" "$DEST/src/"
@@ -38,6 +38,12 @@ sudo rsync -a \
   "$HOST_REPO/README.md" \
   "$DEST/"
 sudo rsync -a "$HOST_REPO/lab/nixos-container/" "$DEST/lab/nixos-container/"
+if [[ -d "$HOST_REPO/examples" ]]; then
+  sudo rsync -a "$HOST_REPO/examples/" "$DEST/examples/"
+fi
+if [[ -d "$HOST_REPO/docs" ]]; then
+  sudo rsync -a "$HOST_REPO/docs/" "$DEST/docs/"
+fi
 
 sudo nixos-container run "$CONTAINER" -- bash -lc '
   mkdir -p /opt/Desktop_Tui
