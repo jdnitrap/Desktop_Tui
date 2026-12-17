@@ -513,7 +513,7 @@ pub fn draw_prefix_hint(f: &mut Frame, area: Rect, theme: ThemeMode) {
         Line::raw("x       — Close focused window").style(Theme::style_text(theme)),
         Line::raw("1-4     — Switch workspace").style(Theme::style_text(theme)),
         Line::raw("d       — Detach").style(Theme::style_text(theme)),
-        Line::raw("l       — Cycle layout").style(Theme::style_text(theme)),
+        Line::raw("l       — Cycle layout (single/vsplit/hsplit/monocle)").style(Theme::style_text(theme)),
         Line::raw("t       — Toggle theme").style(Theme::style_text(theme)),
         Line::raw("s       — Toggle scratch pane").style(Theme::style_text(theme)),
         Line::raw("v       — Clipboard history").style(Theme::style_text(theme)),

@@ -64,6 +64,7 @@ impl Daemon {
         wm.layout = match session.layout.as_str() {
             "vsplit" => crate::wm::TileLayout::VSplit,
             "hsplit" => crate::wm::TileLayout::HSplit,
+            "monocle" => crate::wm::TileLayout::Monocle,
             _ => crate::wm::TileLayout::Single,
         };
 
@@ -577,6 +578,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
         crate::wm::TileLayout::Single => "single",
         crate::wm::TileLayout::VSplit => "vsplit",
         crate::wm::TileLayout::HSplit => "hsplit",
+        crate::wm::TileLayout::Monocle => "monocle",
     };
 
     let scratch = wm.scratch.as_ref().map(|s| {
@@ -740,6 +742,7 @@ async fn save_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
             crate::wm::TileLayout::Single => "single".to_string(),
             crate::wm::TileLayout::VSplit => "vsplit".to_string(),
             crate::wm::TileLayout::HSplit => "hsplit".to_string(),
+            crate::wm::TileLayout::Monocle => "monocle".to_string(),
         },
     };
 

@@ -13,6 +13,7 @@ pub enum TileLayout {
     Single,
     VSplit,
     HSplit,
+    Monocle,
 }
 
 pub struct ManagedWindow {
@@ -204,6 +205,21 @@ impl WindowManager {
                     (0, half_height, width, height - half_height),
                 ]
             }
+            TileLayout::Monocle if !windows.is_empty() => {
+                if let Some(focused_idx) = windows.iter().position(|w| w.focused) {
+                    (0..windows.len())
+                        .map(|i| {
+                            if i == focused_idx {
+                                (0, 0, width, height)
+                            } else {
+                                (0, 0, 0, 0)
+                            }
+                        })
+                        .collect()
+                } else {
+                    vec![(0, 0, width, height)]
+                }
+            }
             _ => {
                 (0..windows.len())
                     .map(|_| (0, 0, 1, 1))
@@ -250,7 +266,8 @@ impl WindowManager {
         self.layout = match self.layout {
             TileLayout::Single => TileLayout::VSplit,
             TileLayout::VSplit => TileLayout::HSplit,
-            TileLayout::HSplit => TileLayout::Single,
+            TileLayout::HSplit => TileLayout::Monocle,
+            TileLayout::Monocle => TileLayout::Single,
         };
     }
 

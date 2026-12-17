@@ -1223,8 +1223,16 @@ impl Client {
                     };
                     self.draw_pane_snapshot(f, pane_area, window, theme);
                 }
+            } else if layout == "monocle" || layout == "single" || n < 2 {
+                // Monocle/Single layout or n < 2: draw only focused window in full area
+                let window = workspace
+                    .windows
+                    .iter()
+                    .find(|w| w.focused)
+                    .unwrap_or(&workspace.windows[0]);
+                self.draw_pane_snapshot(f, workspace_area, window, theme);
             } else {
-                // Single layout or n < 2: draw only focused window in full area
+                // Fallback: draw only focused window in full area
                 let window = workspace
                     .windows
                     .iter()
