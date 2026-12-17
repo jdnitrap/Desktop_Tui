@@ -13,6 +13,7 @@ pub enum AppMode {
     SystemInfo,
     Tray,
     ClipboardHistory,
+    CopyMode,
     NotificationCenter,
 }
 
@@ -115,6 +116,7 @@ pub fn draw_status_bar(f: &mut Frame, area: Rect, mode: AppMode, theme: ThemeMod
         AppMode::SystemInfo => " | INFO",
         AppMode::Tray => " | TRAY",
         AppMode::ClipboardHistory => " | CLIP",
+        AppMode::CopyMode => " | COPY",
         AppMode::NotificationCenter => " | NOTIFY",
         AppMode::ConfirmExit => " | EXIT",
     };
@@ -517,6 +519,7 @@ pub fn draw_prefix_hint(f: &mut Frame, area: Rect, theme: ThemeMode) {
         Line::raw("t       — Toggle theme").style(Theme::style_text(theme)),
         Line::raw("s       — Toggle scratch pane").style(Theme::style_text(theme)),
         Line::raw("v       — Clipboard history").style(Theme::style_text(theme)),
+        Line::raw("[       — Copy mode (yank visible pane)").style(Theme::style_text(theme)),
         Line::raw("n       — Notification center").style(Theme::style_text(theme)),
         Line::raw("SPC/    — Open launcher").style(Theme::style_text(theme)),
         Line::raw("?       — Keep help open").style(Theme::style_text(theme)),
@@ -550,6 +553,87 @@ pub fn draw_prefix_hint(f: &mut Frame, area: Rect, theme: ThemeMode) {
         .style(Theme::style_text(theme))
         .alignment(Alignment::Left);
     f.render_widget(paragraph, inner);
+}
+
+/// Draw copy-mode overlay over the workspace content area (below status, above dock).
+pub fn draw_copy_mode(
+    f: &mut Frame,
+    area: Rect,
+    lines: &[String],
+    cursor: (usize, usize),
+    anchor: Option<(usize, usize)>,
+    selecting: bool,
+    theme: ThemeMode,
+) {
+    if area.height < 2 {
+        return;
+    }
+    let content = Rect {
+        x: area.x,
+        y: area.y,
+        width: area.width,
+        height: area.height.saturating_sub(1),
+    };
+    let footer = Rect {
+        x: area.x,
+        y: area.y + content.height,
+        width: area.width,
+        height: 1,
+    };
+
+    f.render_widget(Clear, area);
+
+    let (sel_a, sel_b) = if selecting {
+        match anchor {
+            Some(a) => {
+                if a <= cursor {
+                    (a, cursor)
+                } else {
+                    (cursor, a)
+                }
+            }
+            None => (cursor, cursor),
+        }
+    } else {
+        (cursor, cursor)
+    };
+
+    let mut out_lines: Vec<Line> = Vec::new();
+    let max_rows = content.height as usize;
+    for (ri, line) in lines.iter().take(max_rows).enumerate() {
+        let mut spans = Vec::new();
+        let chars: Vec<char> = line.chars().collect();
+        let width = content.width as usize;
+        for (ci, ch) in chars.iter().take(width).enumerate() {
+            let in_sel = selecting
+                && (
+                    (ri > sel_a.0 && ri < sel_b.0)
+                        || (ri == sel_a.0 && ri == sel_b.0 && ci >= sel_a.1 && ci <= sel_b.1)
+                        || (ri == sel_a.0 && ri < sel_b.0 && ci >= sel_a.1)
+                        || (ri == sel_b.0 && ri > sel_a.0 && ci <= sel_b.1)
+                );
+            let is_cursor = ri == cursor.0 && ci == cursor.1;
+            let style = if is_cursor {
+                Theme::style_accent(theme)
+            } else if in_sel {
+                Theme::style_button_active(theme)
+            } else {
+                Theme::style_text(theme)
+            };
+            spans.push(Span::styled(ch.to_string(), style));
+        }
+        if chars.is_empty() && ri == cursor.0 {
+            spans.push(Span::styled(" ", Theme::style_accent(theme)));
+        }
+        out_lines.push(Line::from(spans));
+    }
+
+    f.render_widget(Paragraph::new(out_lines), content);
+    f.render_widget(
+        Paragraph::new("COPY  hjkl move · Space/v select · y/Enter yank · Esc")
+            .style(Theme::style_accent(theme)),
+        footer,
+    );
 }
 
 pub fn switcher_panel_rect(full: Rect) -> Rect {

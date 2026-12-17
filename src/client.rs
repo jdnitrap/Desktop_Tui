@@ -36,6 +36,10 @@ pub struct Client {
     clipboard_selected: usize,
     notification: Arc<Mutex<Option<crate::ui::Notification>>>,
     notification_log: Arc<Mutex<Vec<String>>>,
+    copy_lines: Vec<String>,
+    copy_cursor: (usize, usize),
+    copy_anchor: Option<(usize, usize)>,
+    copy_selecting: bool,
 }
 
 fn has_graphical_display() -> bool {
@@ -189,6 +193,10 @@ impl Client {
             clipboard_selected: 0,
             notification,
             notification_log,
+            copy_lines: Vec::new(),
+            copy_cursor: (0, 0),
+            copy_anchor: None,
+            copy_selecting: false,
         })
     }
 
@@ -338,6 +346,7 @@ impl Client {
                     _ => {}
                 }
             }
+            AppMode::CopyMode => self.handle_copy_mode_key(key).await?,
             AppMode::Normal => {
                 if key.code == KeyCode::Tab && key.modifiers.contains(crossterm::event::KeyModifiers::ALT) {
                     self.mode = AppMode::Switcher;
@@ -600,6 +609,10 @@ impl Client {
                 self.mode = AppMode::ClipboardHistory;
                 self.prefix_active = false;
             }
+            KeyCode::Char('[') => {
+                self.enter_copy_mode();
+                self.prefix_active = false;
+            }
             KeyCode::Char('n') => {
                 self.mode = AppMode::NotificationCenter;
                 self.prefix_active = false;
@@ -617,6 +630,124 @@ impl Client {
             }
         }
 
+        Ok(())
+    }
+
+    fn enter_copy_mode(&mut self) {
+        let state = self.state.lock().unwrap();
+        let window = if let Some(scratch) = state.scratch.as_ref() {
+            if scratch.focused {
+                Some(scratch.clone())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let window = window.or_else(|| {
+            state
+                .workspaces
+                .get(state.active_workspace)
+                .and_then(|ws| {
+                    ws.windows
+                        .iter()
+                        .find(|w| w.focused)
+                        .or_else(|| ws.windows.first())
+                        .cloned()
+                })
+        });
+        drop(state);
+
+        self.copy_lines = window
+            .as_ref()
+            .map(crate::copy_mode::snapshot_window_lines)
+            .unwrap_or_default();
+        self.copy_cursor = (0, 0);
+        self.copy_anchor = None;
+        self.copy_selecting = false;
+        self.mode = AppMode::CopyMode;
+    }
+
+    async fn handle_copy_mode_key(&mut self, key: crossterm::event::KeyEvent) -> Result<()> {
+        use crossterm::event::KeyCode;
+        use crate::copy_mode::{clamp_cursor, yank_selection};
+
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.mode = AppMode::Normal;
+                self.copy_selecting = false;
+                self.copy_anchor = None;
+            }
+            KeyCode::Left | KeyCode::Char('h') => {
+                let (r, c) = self.copy_cursor;
+                self.copy_cursor = clamp_cursor(&self.copy_lines, r, c.saturating_sub(1));
+            }
+            KeyCode::Right | KeyCode::Char('l') => {
+                let (r, c) = self.copy_cursor;
+                self.copy_cursor = clamp_cursor(&self.copy_lines, r, c + 1);
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                let (r, c) = self.copy_cursor;
+                self.copy_cursor = clamp_cursor(&self.copy_lines, r.saturating_sub(1), c);
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                let (r, c) = self.copy_cursor;
+                self.copy_cursor = clamp_cursor(&self.copy_lines, r + 1, c);
+            }
+            KeyCode::Char('0') => {
+                let (r, _) = self.copy_cursor;
+                self.copy_cursor = clamp_cursor(&self.copy_lines, r, 0);
+            }
+            KeyCode::Char('$') => {
+                let (r, _) = self.copy_cursor;
+                let col = self
+                    .copy_lines
+                    .get(r)
+                    .map(|l| l.chars().count().saturating_sub(1))
+                    .unwrap_or(0);
+                self.copy_cursor = clamp_cursor(&self.copy_lines, r, col);
+            }
+            KeyCode::Char(' ') | KeyCode::Char('v') => {
+                if self.copy_selecting {
+                    self.copy_selecting = false;
+                    self.copy_anchor = None;
+                } else {
+                    self.copy_selecting = true;
+                    self.copy_anchor = Some(self.copy_cursor);
+                }
+            }
+            KeyCode::Char('y') | KeyCode::Enter => {
+                let text = if self.copy_selecting {
+                    let anchor = self.copy_anchor.unwrap_or(self.copy_cursor);
+                    yank_selection(&self.copy_lines, anchor, self.copy_cursor)
+                } else {
+                    yank_selection(&self.copy_lines, self.copy_cursor, self.copy_cursor)
+                };
+                if !text.is_empty() {
+                    let n = text.chars().count();
+                    if let Ok(mut hist) = self.clipboard_history.lock() {
+                        crate::clipboard_history::push_clipboard_history(&mut hist, text.clone());
+                    }
+                    use base64::Engine;
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(text.as_bytes());
+                    let seq = format!("\x1b]52;c;{}\x07", b64);
+                    let _ = write!(std::io::stdout(), "{}", seq);
+                    let _ = std::io::stdout().flush();
+                    let msg = format!("Yanked {} chars", n);
+                    if let Ok(mut ntf) = self.notification.lock() {
+                        *ntf = Some(crate::ui::Notification::new(msg.clone()));
+                    }
+                    if let Ok(mut log) = self.notification_log.lock() {
+                        log.insert(0, msg);
+                        log.truncate(30);
+                    }
+                }
+                self.mode = AppMode::Normal;
+                self.copy_selecting = false;
+                self.copy_anchor = None;
+            }
+            _ => {}
+        }
         Ok(())
     }
 
@@ -1077,8 +1208,11 @@ impl Client {
             return Ok(());
         }
 
-        // Don't forward workspace mouse to daemon while Tray or ClipboardHistory is open
-        if self.mode == AppMode::Tray || self.mode == AppMode::ClipboardHistory {
+        // Don't forward workspace mouse to daemon while Tray/Clipboard/CopyMode is open
+        if self.mode == AppMode::Tray
+            || self.mode == AppMode::ClipboardHistory
+            || self.mode == AppMode::CopyMode
+        {
             return Ok(());
         }
 
@@ -1346,6 +1480,24 @@ impl Client {
                 if let Ok(hist) = self.clipboard_history.lock() {
                     ui::draw_clipboard_history(f, size, &hist, self.clipboard_selected, theme);
                 }
+            }
+            AppMode::CopyMode => {
+                let workspace_height = size.height.saturating_sub(2);
+                let copy_area = Rect {
+                    x: 0,
+                    y: 1,
+                    width: size.width,
+                    height: workspace_height,
+                };
+                ui::draw_copy_mode(
+                    f,
+                    copy_area,
+                    &self.copy_lines,
+                    self.copy_cursor,
+                    self.copy_anchor,
+                    self.copy_selecting,
+                    theme,
+                );
             }
             AppMode::NotificationCenter => {
                 if let Ok(log) = self.notification_log.lock() {
