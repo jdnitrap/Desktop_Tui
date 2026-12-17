@@ -50,6 +50,8 @@ pub enum ClientMessage {
     FocusScratch,
     /// Focus tiles (unfocus scratch).
     FocusTiles,
+    /// Set theme: "night" or "print"
+    SetTheme { theme: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -617,6 +617,11 @@ impl Client {
                 self.mode = AppMode::NotificationCenter;
                 self.prefix_active = false;
             }
+            KeyCode::Char('r') => {
+                self.reload_config().ok();
+                self.prefix_active = false;
+                self.mode = AppMode::Normal;
+            }
             KeyCode::Char('?') => {
                 // Stay in prefix mode so the cheatsheet overlay remains visible.
             }
@@ -873,6 +878,49 @@ impl Client {
             .filter(|app| app.name.to_lowercase().contains(&input_lower))
             .cloned()
             .collect();
+    }
+
+    fn reload_config(&mut self) -> Result<()> {
+        let config = crate::config::Config::load().unwrap_or_default();
+        self.all_apps = crate::config::Config::discover_apps().unwrap_or_default();
+        
+        // If launcher is open, refresh matches
+        if self.mode == crate::ui::AppMode::Launcher {
+            let filter_lower = self.launcher_input.to_lowercase();
+            self.launcher_matches = self.all_apps
+                .iter()
+                .filter(|app| {
+                    filter_lower.is_empty() || app.name.to_lowercase().contains(&filter_lower)
+                })
+                .cloned()
+                .collect();
+            if self.launcher_selected >= self.launcher_matches.len() {
+                self.launcher_selected = self.launcher_matches.len().saturating_sub(1);
+            }
+        }
+        
+        // Send SetTheme message
+        let theme_str = match config.theme {
+            crate::theme::ThemeMode::Night => "night",
+            crate::theme::ThemeMode::Print => "print",
+        }.to_string();
+        let msg = crate::ipc::ClientMessage::SetTheme {
+            theme: theme_str,
+        };
+        let mut json = serde_json::to_string(&msg)?;
+        json.push('\n');
+        self.tx.send(json.into_bytes())?;
+        
+        let msg = "Reloaded config".to_string();
+        if let Ok(mut n) = self.notification.lock() {
+            *n = Some(crate::ui::Notification::new(msg.clone()));
+        }
+        if let Ok(mut log) = self.notification_log.lock() {
+            log.insert(0, msg);
+            log.truncate(30);
+        }
+
+        Ok(())
     }
 
     async fn send_key_to_daemon(&self, key: crossterm::event::KeyEvent) -> Result<()> {

@@ -521,6 +521,7 @@ pub fn draw_prefix_hint(f: &mut Frame, area: Rect, theme: ThemeMode) {
         Line::raw("v       — Clipboard history").style(Theme::style_text(theme)),
         Line::raw("[       — Copy mode (yank visible pane)").style(Theme::style_text(theme)),
         Line::raw("n       — Notification center").style(Theme::style_text(theme)),
+        Line::raw("r       — Reload config (theme + apps)").style(Theme::style_text(theme)),
         Line::raw("SPC/    — Open launcher").style(Theme::style_text(theme)),
         Line::raw("?       — Keep help open").style(Theme::style_text(theme)),
         Line::raw("Esc/q   — Exit prefix mode").style(Theme::style_text(theme)),

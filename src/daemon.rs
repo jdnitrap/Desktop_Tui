@@ -488,6 +488,13 @@ async fn handle_client(
                                     wm_guard.focus_tiles();
                                     drop(wm_guard);
                                 }
+                                ClientMessage::SetTheme { theme: new_theme } => {
+                                    let valid_theme = match new_theme.to_lowercase().as_str() {
+                                        "print" => crate::theme::ThemeMode::Print,
+                                        _ => crate::theme::ThemeMode::Night,
+                                    };
+                                    *theme.lock().await = valid_theme;
+                                }
                             }
 
                             let state = make_daemon_state(&wm, &theme).await;

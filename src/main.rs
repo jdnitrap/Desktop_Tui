@@ -55,6 +55,9 @@ async fn main() -> Result<()> {
             }
             msg_command(text).await?;
         }
+        Some("reload") => {
+            reload_command().await?;
+        }
         Some("scratch") => {
             scratch_command().await?;
         }
@@ -393,6 +396,60 @@ async fn scratch_command() -> Result<()> {
         }
         Ok(_) => {
             println!("SCRATCH_OK");
+        }
+        Err(e) => {
+            eprintln!("Read error: {}", e);
+            std::process::exit(1);
+        }
+    }
+
+    Ok(())
+}
+
+async fn reload_command() -> Result<()> {
+    let socket_path = daemon::socket_path()?;
+
+    if !socket_path.exists() {
+        eprintln!("Daemon not running");
+        std::process::exit(1);
+    }
+
+    let socket = match UnixStream::connect(&socket_path).await {
+        Ok(s) => s,
+        Err(_) => {
+            eprintln!("Could not connect to daemon");
+            std::process::exit(1);
+        }
+    };
+
+    let (reader, mut writer) = socket.into_split();
+    let mut reader = BufReader::new(reader);
+
+    // Drain Attached
+    let mut line = String::new();
+    reader.read_line(&mut line).await?;
+
+    // Load config to get theme
+    let config = config::Config::load().unwrap_or_default();
+    let theme_str = match config.theme {
+        crate::theme::ThemeMode::Night => "night",
+        crate::theme::ThemeMode::Print => "print",
+    }.to_string();
+    
+    let msg = ipc::ClientMessage::SetTheme { theme: theme_str };
+    let mut json = serde_json::to_string(&msg)?;
+    json.push('\n');
+    writer.write_all(json.as_bytes()).await?;
+    writer.flush().await?;
+
+    line.clear();
+    match reader.read_line(&mut line).await {
+        Ok(0) => {
+            eprintln!("Daemon connection closed");
+            std::process::exit(1);
+        }
+        Ok(_) => {
+            println!("RELOAD_OK");
         }
         Err(e) => {
             eprintln!("Read error: {}", e);
