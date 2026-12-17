@@ -129,6 +129,35 @@ Declarative apps appear first in the launcher (`/` or `Ctrl+Space`). The `kind` 
 
 If Home Manager is used, set `programs.desktop-tui.apps` to generate `~/.config/desktop-tui/apps.d/hm-apps.toml` (merged first).
 
+#### Window Rules
+
+Window rules apply placement and titling logic when apps are launched. Rules match on command or app name and can assign apps to specific workspaces or override their window titles.
+
+Add rules to `~/.config/desktop-tui/config.toml`:
+
+```toml
+# ~/. config/desktop-tui/config.toml
+
+[[rules]]
+command = "btop"
+workspace = 2
+title = "Monitor"
+
+[[rules]]
+name = "Firefox"
+workspace = 1
+```
+
+A rule matches if:
+- Its `command` field (substring) matches the launch command, **and/or**
+- Its `name` field (substring) matches the app name
+
+If a rule matches:
+- **workspace** (0–3) — app opens on that workspace instead of the active one
+- **title** — app window gets this title (locked against OSC 0/2 changes from the PTY)
+
+The first matching rule is applied. Rules with both `command` and `name` require both to match.
+
 ### Workspaces
 - Each workspace has its own set of windows
 - Click workspace indicators in dock: `[1] 2 3 4` to switch

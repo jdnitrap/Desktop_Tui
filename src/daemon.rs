@@ -254,18 +254,37 @@ async fn handle_client(
                                     .await;
                                     break;
                                 }
-                                ClientMessage::Launch { command, args } => {
-                                    let title = if args.is_empty() {
-                                        command.clone()
-                                    } else {
-                                        format!("{} {}", command, args.join(" "))
-                                    };
+                                ClientMessage::Launch {
+                                    command,
+                                    args,
+                                    workspace,
+                                    title: msg_title,
+                                } => {
+                                    let title_locked = msg_title.is_some();
+                                    let title = msg_title.unwrap_or_else(|| {
+                                        if args.is_empty() {
+                                            command.clone()
+                                        } else {
+                                            format!("{} {}", command, args.join(" "))
+                                        }
+                                    });
                                     let spawn_result =
                                         crate::pty::PtyPane::new_with_command(&command, &args).await;
                                     match spawn_result {
                                         Ok(pty_pane) => {
                                             let mut wm_guard = wm.lock().await;
+                                            if let Some(ws_idx) = workspace {
+                                                if ws_idx < 4 {
+                                                    wm_guard.active_workspace = ws_idx;
+                                                }
+                                            }
                                             wm_guard.adopt_window(&title, &command, &args, pty_pane);
+                                            if title_locked {
+                                                let ws_idx = wm_guard.active_workspace;
+                                                if let Some(w) = wm_guard.workspaces[ws_idx].last_mut() {
+                                                    w.title_locked = true;
+                                                }
+                                            }
                                         }
                                         Err(e) => {
                                             write_daemon_msg(

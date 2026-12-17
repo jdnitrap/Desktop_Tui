@@ -244,9 +244,17 @@ async fn launch_command(cmd_args: Vec<String>) -> Result<()> {
 
     let command = cmd_args[0].clone();
     let args = cmd_args[1..].to_vec();
+    let config = crate::config::Config::load().unwrap_or_default();
+    let matched_rule = crate::config::match_rule(&config.rules, &command, &command);
+    let (workspace, title) = matched_rule
+        .map(|rule| (rule.workspace, rule.title.clone()))
+        .unwrap_or((None, None));
+
     let msg = ipc::ClientMessage::Launch {
         command: command.clone(),
         args: args.clone(),
+        workspace,
+        title,
     };
     let mut json = serde_json::to_string(&msg)?;
     json.push('\n');

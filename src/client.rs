@@ -170,10 +170,18 @@ impl Client {
                     .unwrap_or(true)
             };
             if empty {
-                let shell = std::env::var("SHELL").unwrap_or_else(|_| "bash".to_string());
+                let command = std::env::var("SHELL").unwrap_or_else(|_| "bash".to_string());
+                let config = crate::config::Config::load().unwrap_or_default();
+                let matched_rule = crate::config::match_rule(&config.rules, &command, &command);
+                let (workspace, title) = matched_rule
+                    .map(|rule| (rule.workspace, rule.title.clone()))
+                    .unwrap_or((None, None));
+
                 let msg = ClientMessage::Launch {
-                    command: shell,
+                    command,
                     args: vec![],
+                    workspace,
+                    title,
                 };
                 let mut json = serde_json::to_string(&msg)?;
                 json.push('\n');
@@ -478,9 +486,19 @@ impl Client {
                     }
                 }
             } else {
+                let config = crate::config::Config::load().unwrap_or_default();
+                let matched_rule =
+                    crate::config::match_rule(&config.rules, &app.name, &app.command);
+
+                let (workspace, title) = matched_rule
+                    .map(|rule| (rule.workspace, rule.title.clone()))
+                    .unwrap_or((None, None));
+
                 let msg = ClientMessage::Launch {
                     command: app.command.clone(),
                     args: app.args.clone(),
+                    workspace,
+                    title,
                 };
                 let mut json = serde_json::to_string(&msg)?;
                 json.push('\n');
@@ -556,9 +574,18 @@ impl Client {
 
         match key.code {
             KeyCode::Char('c') | KeyCode::Enter => {
+                let command = std::env::var("SHELL").unwrap_or_else(|_| "bash".to_string());
+                let config = crate::config::Config::load().unwrap_or_default();
+                let matched_rule = crate::config::match_rule(&config.rules, &command, &command);
+                let (workspace, title) = matched_rule
+                    .map(|rule| (rule.workspace, rule.title.clone()))
+                    .unwrap_or((None, None));
+
                 let msg = ClientMessage::Launch {
-                    command: std::env::var("SHELL").unwrap_or_else(|_| "bash".to_string()),
+                    command,
                     args: vec![],
+                    workspace,
+                    title,
                 };
                 let mut json = serde_json::to_string(&msg)?;
                 json.push('\n');

@@ -33,11 +33,31 @@ pub struct App {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindowRule {
+    /// Substring match against command (case-sensitive)
+    #[serde(default)]
+    pub command: Option<String>,
+    /// Substring match against app name
+    #[serde(default)]
+    pub name: Option<String>,
+    /// 0-based workspace index 0..3
+    #[serde(default)]
+    pub workspace: Option<usize>,
+    /// Custom window title
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
+    #[serde(default)]
     pub theme: ThemeMode,
+    #[serde(default)]
     pub active_workspace: usize,
     #[serde(default)]
     pub apps: Vec<App>,
+    #[serde(default)]
+    pub rules: Vec<WindowRule>,
 }
 
 impl Default for Config {
@@ -46,6 +66,7 @@ impl Default for Config {
             theme: ThemeMode::default(),
             active_workspace: 0,
             apps: Vec::new(),
+            rules: Vec::new(),
         }
     }
 }
@@ -80,6 +101,18 @@ fn merge_apps(apps_d: Vec<App>, config_apps: Vec<App>, path_apps: Vec<App>) -> V
     }
 
     result
+}
+
+pub fn match_rule<'a>(rules: &'a [WindowRule], app_name: &str, command: &str) -> Option<&'a WindowRule> {
+    for rule in rules {
+        let command_matches = rule.command.as_ref().map_or(true, |cmd| command.contains(cmd.as_str()));
+        let name_matches = rule.name.as_ref().map_or(true, |n| app_name.contains(n.as_str()));
+
+        if command_matches && name_matches {
+            return Some(rule);
+        }
+    }
+    None
 }
 
 impl Config {
@@ -262,5 +295,101 @@ mod tests {
 
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].name, "valid");
+    }
+
+    #[test]
+    fn test_match_rule_command_substring() {
+        let rules = vec![WindowRule {
+            command: Some("btop".to_string()),
+            name: None,
+            workspace: Some(2),
+            title: Some("Monitor".to_string()),
+        }];
+
+        let matched = match_rule(&rules, "btop", "btop");
+        assert!(matched.is_some());
+        assert_eq!(matched.unwrap().workspace, Some(2));
+    }
+
+    #[test]
+    fn test_match_rule_command_contains() {
+        let rules = vec![WindowRule {
+            command: Some("bash".to_string()),
+            name: None,
+            workspace: Some(1),
+            title: None,
+        }];
+
+        let matched = match_rule(&rules, "bash", "/usr/bin/bash");
+        assert!(matched.is_some());
+        assert_eq!(matched.unwrap().workspace, Some(1));
+    }
+
+    #[test]
+    fn test_match_rule_name_substring() {
+        let rules = vec![WindowRule {
+            command: None,
+            name: Some("editor".to_string()),
+            workspace: Some(0),
+            title: None,
+        }];
+
+        let matched = match_rule(&rules, "my-editor", "editor");
+        assert!(matched.is_some());
+        assert_eq!(matched.unwrap().workspace, Some(0));
+    }
+
+    #[test]
+    fn test_match_rule_no_match() {
+        let rules = vec![WindowRule {
+            command: Some("xyz".to_string()),
+            name: None,
+            workspace: Some(2),
+            title: None,
+        }];
+
+        let matched = match_rule(&rules, "app", "cmd");
+        assert!(matched.is_none());
+    }
+
+    #[test]
+    fn test_match_rule_both_fields_must_match() {
+        let rules = vec![WindowRule {
+            command: Some("bash".to_string()),
+            name: Some("shell".to_string()),
+            workspace: Some(1),
+            title: None,
+        }];
+
+        let matched = match_rule(&rules, "other", "/usr/bin/bash");
+        assert!(matched.is_none());
+
+        let matched = match_rule(&rules, "shell-app", "/bin/sh");
+        assert!(matched.is_none());
+
+        let matched = match_rule(&rules, "shell-app", "/usr/bin/bash");
+        assert!(matched.is_some());
+    }
+
+    #[test]
+    fn test_match_rule_first_matching() {
+        let rules = vec![
+            WindowRule {
+                command: Some("bash".to_string()),
+                name: None,
+                workspace: Some(1),
+                title: None,
+            },
+            WindowRule {
+                command: Some("bash".to_string()),
+                name: None,
+                workspace: Some(2),
+                title: None,
+            },
+        ];
+
+        let matched = match_rule(&rules, "bash", "bash");
+        assert!(matched.is_some());
+        assert_eq!(matched.unwrap().workspace, Some(1));
     }
 }

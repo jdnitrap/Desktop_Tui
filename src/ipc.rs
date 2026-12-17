@@ -28,8 +28,15 @@ pub enum ClientMessage {
     Detach,
     /// Stop the daemon process: save session, drop listeners, remove socket.
     Shutdown,
-    /// Spawn a new window running `command` with `args` on the active workspace.
-    Launch { command: String, args: Vec<String> },
+    /// Spawn a new window running `command` with `args`. Optional workspace and title from rules.
+    Launch {
+        command: String,
+        args: Vec<String>,
+        #[serde(default)]
+        workspace: Option<usize>,
+        #[serde(default)]
+        title: Option<String>,
+    },
     QueryPs,
     Resize { cols: u16, rows: u16 },
     DumpGrid,
