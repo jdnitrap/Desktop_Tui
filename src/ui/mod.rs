@@ -44,6 +44,21 @@ pub struct SwitcherEntry {
     pub attention: bool,
 }
 
+
+pub fn scratch_panel_rect(full: Rect) -> Rect {
+    let width = (full.width as f32 * 0.7).max(40.0).min(full.width as f32) as u16;
+    let height = (full.height as f32 * 0.7).max(10.0).min(full.height as f32 - 3.0) as u16;
+    let x = (full.width.saturating_sub(width)) / 2;
+    let y = 1 + (full.height.saturating_sub(3).saturating_sub(height)) / 3;
+    
+    Rect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
 pub fn draw_status_bar(f: &mut Frame, area: Rect, mode: AppMode, theme: ThemeMode) {
     use chrono::Local;
 
@@ -500,6 +515,7 @@ pub fn draw_prefix_hint(f: &mut Frame, area: Rect, theme: ThemeMode) {
         Line::raw("d       — Detach").style(Theme::style_text(theme)),
         Line::raw("l       — Cycle layout").style(Theme::style_text(theme)),
         Line::raw("t       — Toggle theme").style(Theme::style_text(theme)),
+        Line::raw("s       — Toggle scratch pane").style(Theme::style_text(theme)),
         Line::raw("v       — Clipboard history").style(Theme::style_text(theme)),
         Line::raw("n       — Notification center").style(Theme::style_text(theme)),
         Line::raw("SPC/    — Open launcher").style(Theme::style_text(theme)),

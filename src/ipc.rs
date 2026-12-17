@@ -44,6 +44,12 @@ pub enum ClientMessage {
     },
     /// Send a notification toast to all attach clients.
     Notify { text: String },
+    /// Toggle scratch pane.
+    ToggleScratch,
+    /// Focus scratch pane.
+    FocusScratch,
+    /// Focus tiles (unfocus scratch).
+    FocusTiles,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,6 +81,8 @@ pub struct DaemonState {
     pub active_workspace: usize,
     pub theme: String,
     pub layout: String,
+    #[serde(default)]
+    pub scratch: Option<WindowSnapshot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -587,6 +587,14 @@ impl Client {
                 self.prefix_active = false;
                 self.mode = AppMode::Normal;
             }
+            KeyCode::Char('s') => {
+                let msg = ClientMessage::ToggleScratch;
+                let mut json = serde_json::to_string(&msg)?;
+                json.push('\n');
+                self.tx.send(json.into_bytes())?;
+                self.prefix_active = false;
+                self.mode = AppMode::Normal;
+            }
             KeyCode::Char('v') => {
                 self.clipboard_selected = 0;
                 self.mode = AppMode::ClipboardHistory;
@@ -1074,6 +1082,40 @@ impl Client {
             return Ok(());
         }
 
+        // Scratch float focus: click inside → FocusScratch; click tiles → FocusTiles.
+        if matches!(
+            mouse.kind,
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)
+        ) {
+            let has_scratch = self
+                .state
+                .lock()
+                .ok()
+                .and_then(|s| s.scratch.as_ref().map(|_| true))
+                .unwrap_or(false);
+            if has_scratch && rows >= 3 && mouse.row > 0 && mouse.row + 1 < rows {
+                let panel = ui::scratch_panel_rect(Rect {
+                    x: 0,
+                    y: 0,
+                    width: cols,
+                    height: rows,
+                });
+                let inside = mouse.column >= panel.x
+                    && mouse.column < panel.x + panel.width
+                    && mouse.row >= panel.y
+                    && mouse.row < panel.y + panel.height;
+                let msg = if inside {
+                    ClientMessage::FocusScratch
+                } else {
+                    ClientMessage::FocusTiles
+                };
+                let mut json = serde_json::to_string(&msg)?;
+                json.push('\n');
+                self.tx.send(json.into_bytes())?;
+                // Still forward the click so tile hit-testing / PTY mouse can run after focus.
+            }
+        }
+
         let (button, kind) = match mouse.kind {
             crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left) => (0, "Down"),
             crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Right) => (2, "Down"),
@@ -1190,6 +1232,18 @@ impl Client {
                     .unwrap_or(&workspace.windows[0]);
                 self.draw_pane_snapshot(f, workspace_area, window, theme);
             }
+        }
+
+        if let Some(scratch) = &state.scratch {
+            let scratch_area = ui::scratch_panel_rect(Rect {
+                x: 0,
+                y: 0,
+                width: size.width,
+                height: size.height,
+            });
+            // Clear behind the float so tiles do not bleed through.
+            f.render_widget(ratatui::widgets::Clear, scratch_area);
+            self.draw_pane_snapshot(f, scratch_area, scratch, theme);
         }
 
         let dock_area = Rect {

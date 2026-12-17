@@ -270,6 +270,12 @@ async fn handle_client(
                                     let mut wm_guard = wm.lock().await;
 
                                     match code {
+                                        KeyCode::Esc => {
+                                            if wm_guard.scratch_focused() {
+                                                wm_guard.focus_tiles();
+                                                should_send_to_pty = false;
+                                            }
+                                        }
                                         KeyCode::Tab => {
                                             if modifiers.contains(KeyModifiers::SHIFT) {
                                                 wm_guard.focus_prev();
@@ -435,6 +441,9 @@ async fn handle_client(
                                     for window in wm_guard.workspaces[ws].iter_mut() {
                                         let _ = window.pty_pane.resize(per_cols, per_rows);
                                     }
+                                    if let Some(scratch) = wm_guard.scratch.as_mut() {
+                                        let _ = scratch.pty_pane.resize(cols.max(2), rows.max(2));
+                                    }
                                     drop(wm_guard);
                                     continue;
                                 }
@@ -461,6 +470,21 @@ async fn handle_client(
                                         wm_guard.active_workspace = workspace_idx;
                                         wm_guard.focus_window(window_idx);
                                     }
+                                    drop(wm_guard);
+                                }
+                                ClientMessage::ToggleScratch => {
+                                    let mut wm_guard = wm.lock().await;
+                                    let _ = wm_guard.toggle_scratch().await;
+                                    drop(wm_guard);
+                                }
+                                ClientMessage::FocusScratch => {
+                                    let mut wm_guard = wm.lock().await;
+                                    wm_guard.focus_scratch();
+                                    drop(wm_guard);
+                                }
+                                ClientMessage::FocusTiles => {
+                                    let mut wm_guard = wm.lock().await;
+                                    wm_guard.focus_tiles();
                                     drop(wm_guard);
                                 }
                             }
@@ -555,11 +579,35 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
         crate::wm::TileLayout::HSplit => "hsplit",
     };
 
+    let scratch = wm.scratch.as_ref().map(|s| {
+        let title = s.pty_pane.get_osc_title().unwrap_or_else(|| s.title.clone());
+        if s.focused {
+            WindowSnapshot {
+                id: s.id.clone(),
+                title,
+                focused: true,
+                attention: s.attention,
+                screen_buffer: None,
+                grid: s.pty_pane.get_grid(),
+            }
+        } else {
+            WindowSnapshot {
+                id: s.id.clone(),
+                title,
+                focused: false,
+                attention: s.attention,
+                screen_buffer: s.pty_pane.get_screen_buffer(),
+                grid: None,
+            }
+        }
+    });
+
     DaemonState {
         workspaces,
         active_workspace: wm.active_workspace,
         theme: theme.to_string(),
         layout: layout.to_string(),
+        scratch,
     }
 }
 
@@ -615,6 +663,13 @@ async fn make_grid_dump(wm: &Arc<Mutex<WindowManager>>) -> Vec<crate::ipc::GridC
 
 async fn take_any_clipboard(wm: &Arc<Mutex<WindowManager>>) -> Option<String> {
     let wm = wm.lock().await;
+    if let Some(scratch) = &wm.scratch {
+        if scratch.focused {
+            if let Some(text) = scratch.pty_pane.take_osc_clipboard() {
+                return Some(text);
+            }
+        }
+    }
     // Prefer focused window on active workspace; else first pending on active workspace.
     let ws = &wm.workspaces[wm.active_workspace];
     for window in ws {
@@ -636,6 +691,14 @@ async fn take_any_clipboard(wm: &Arc<Mutex<WindowManager>>) -> Option<String> {
 async fn drain_bells(wm: &Arc<Mutex<WindowManager>>) -> Vec<String> {
     let mut bells = Vec::new();
     let mut wm_guard = wm.lock().await;
+
+    if let Some(scratch) = &mut wm_guard.scratch {
+        if scratch.pty_pane.take_bell() {
+            scratch.attention = true;
+            let title = scratch.title.clone();
+            bells.push(format!("Bell: {}", title));
+        }
+    }
 
     for workspace in &mut wm_guard.workspaces {
         for window in workspace {

@@ -30,6 +30,7 @@ pub struct WindowManager {
     pub layout: TileLayout,
     /// Last client-reported content size (cols, rows) for new PTYs.
     pub last_size: (u16, u16),
+    pub scratch: Option<ManagedWindow>,
 }
 
 impl WindowManager {
@@ -44,6 +45,7 @@ impl WindowManager {
             active_workspace: 0,
             layout: TileLayout::Single,
             last_size: (80, 24),
+            scratch: None,
         }
     }
 
@@ -172,6 +174,9 @@ impl WindowManager {
     }
 
     pub fn get_focused_window(&mut self) -> Option<&mut ManagedWindow> {
+        if self.scratch.as_ref().map(|s| s.focused) == Some(true) {
+            return self.scratch.as_mut();
+        }
         self.workspaces[self.active_workspace]
             .iter_mut()
             .find(|w| w.focused)
@@ -233,6 +238,9 @@ impl WindowManager {
             }
             ws.clear();
         }
+        if let Some(mut scratch) = self.scratch.take() {
+            scratch.pty_pane.kill_child();
+        }
     }
 
     pub fn cycle_layout(&mut self) {
@@ -244,5 +252,59 @@ impl WindowManager {
             TileLayout::VSplit => TileLayout::HSplit,
             TileLayout::HSplit => TileLayout::Single,
         };
+    }
+
+    pub async fn toggle_scratch(&mut self) -> Result<()> {
+        if let Some(mut scratch_window) = self.scratch.take() {
+            scratch_window.pty_pane.kill_child();
+        } else {
+            let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
+            let pty_pane = PtyPane::new_with_command(&shell, &[]).await?;
+            let (cols, rows) = self.last_size;
+            let mut pty = pty_pane;
+            let _ = pty.resize(cols, rows);
+            
+            let windows = &mut self.workspaces[self.active_workspace];
+            for w in windows.iter_mut() {
+                w.focused = false;
+            }
+            
+            let id = uuid::Uuid::new_v4().to_string();
+            self.scratch = Some(ManagedWindow {
+                id,
+                title: "scratch".to_string(),
+                command: shell,
+                pty_pane: pty,
+                focused: true,
+                attention: false,
+            });
+        }
+        Ok(())
+    }
+
+    pub fn focus_scratch(&mut self) {
+        if let Some(scratch) = &mut self.scratch {
+            let windows = &mut self.workspaces[self.active_workspace];
+            for w in windows.iter_mut() {
+                w.focused = false;
+            }
+            scratch.focused = true;
+        }
+    }
+
+    pub fn focus_tiles(&mut self) {
+        if let Some(scratch) = &mut self.scratch {
+            scratch.focused = false;
+        }
+        let windows = &mut self.workspaces[self.active_workspace];
+        if !windows.is_empty() {
+            if !windows.iter().any(|w| w.focused) {
+                windows[0].focused = true;
+            }
+        }
+    }
+
+    pub fn scratch_focused(&self) -> bool {
+        self.scratch.as_ref().map(|s| s.focused).unwrap_or(false)
     }
 }
