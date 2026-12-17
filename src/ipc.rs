@@ -103,6 +103,8 @@ pub struct WindowSnapshot {
     pub grid: Option<TerminalGrid>,
     #[serde(default)]
     pub is_floating: bool,
+    #[serde(default)]
+    pub graphics_seen: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

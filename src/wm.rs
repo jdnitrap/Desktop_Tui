@@ -26,6 +26,7 @@ pub struct ManagedWindow {
     pub focused: bool,
     pub attention: bool,
     pub is_floating: bool,
+    pub graphics_seen: bool,
 }
 
 pub struct WindowManager {
@@ -122,6 +123,7 @@ impl WindowManager {
             focused: true,
             attention: false,
             is_floating: false,
+            graphics_seen: false,
         });
         self.update_layout();
     }
@@ -373,6 +375,7 @@ impl WindowManager {
                 focused: true,
                 attention: false,
                 is_floating: false,
+                graphics_seen: false,
             });
         }
         Ok(())

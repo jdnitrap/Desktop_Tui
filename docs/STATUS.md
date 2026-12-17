@@ -71,7 +71,7 @@ See `README.md` for install and usage, `docs/LAYOUTS.md` for layout files, `CHAN
 ## Not yet ✗
 
 - Nested Wayland/X for GUI-in-TTY
-- Kitty / Sixel image protocols
+- Kitty / Sixel **in-grid rendering** (detection + toast + `scan-graphics` CLI done; see Partial)
 - Plugin ABI / web client
 - Desktop icons / wallpaper widgets
 - Drag-to-resize tile edges

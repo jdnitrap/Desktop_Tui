@@ -16,6 +16,7 @@ mod wm;
 mod terminal;
 mod alacritty_vt;
 mod input;
+mod vt_graphics;
 
 use anyhow::Result;
 use std::env;
@@ -114,6 +115,9 @@ async fn main() -> Result<()> {
                 eprintln!("usage: desktop-tui gui-launch [--dry-run] <command> [args...]");
                 std::process::exit(2);
             }
+        }
+        Some("scan-graphics") => {
+            scan_graphics_command().await?;
         }
         _ => {
             ensure_daemon_process().await?;
@@ -677,5 +681,27 @@ fn gui_launch_dry_run(args: &[String]) -> Result<()> {
             println!("unavailable");
         }
     }
+    Ok(())
+}
+
+async fn scan_graphics_command() -> Result<()> {
+    use std::io::Read;
+    let mut buf = vec![0u8; 65536];
+    let mut stdin = std::io::stdin();
+    let n = stdin.read(&mut buf)?;
+
+    let graphics = vt_graphics::scan_graphics(&buf[..n]);
+
+    if graphics.is_empty() {
+        println!("none");
+    } else {
+        for kind in &graphics {
+            match kind {
+                vt_graphics::GraphicsKind::Kitty => println!("kitty"),
+                vt_graphics::GraphicsKind::Sixel => println!("sixel"),
+            }
+        }
+    }
+
     Ok(())
 }

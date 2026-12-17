@@ -14,6 +14,7 @@ pub struct PtyPane {
     dead: bool,
     width: u16,
     height: u16,
+    pub graphics_detected: Arc<Mutex<bool>>,
 }
 
 impl PtyPane {
@@ -71,6 +72,9 @@ impl PtyPane {
         let terminal = Arc::new(Mutex::new(crate::alacritty_vt::AlacrittyVt::new(cols as usize, rows as usize)));
         let terminal_clone = terminal.clone();
 
+        let graphics_detected = Arc::new(Mutex::new(false));
+        let graphics_detected_clone = graphics_detected.clone();
+
         // Blocking PTY reads must not run on the tokio worker threads — that
         // starves accept/IPC (symptoms: `ps` hangs after `launch`).
         let master_reader = pty_pair.master.try_clone_reader()?;
@@ -82,6 +86,12 @@ impl PtyPane {
                 match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
+                        let graphics = crate::vt_graphics::scan_graphics(&buf[..n]);
+                        if !graphics.is_empty() {
+                            if let Ok(mut detected) = graphics_detected_clone.lock() {
+                                *detected = true;
+                            }
+                        }
                         if let Ok(mut term) = terminal_clone.lock() {
                             term.process_bytes(&buf[..n]);
                         }
@@ -113,6 +123,7 @@ impl PtyPane {
             dead: false,
             width: cols,
             height: rows,
+            graphics_detected,
         })
     }
 

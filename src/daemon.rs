@@ -139,7 +139,7 @@ impl Daemon {
                         // Check failed units
                         let current_failed = crate::sys::list_failed_user_units();
                         let current_failed_set: HashSet<String> = current_failed.iter().cloned().collect();
-                        
+
                         // Notify on new failures
                         for unit in current_failed_set.iter() {
                             if !last_failed.contains(unit) {
@@ -148,7 +148,7 @@ impl Daemon {
                             }
                         }
                         last_failed = current_failed_set;
-                        
+
                         // Check generation
                         if let Some(gen) = crate::sys::current_system_generation() {
                             if let Some(old_gen) = last_gen {
@@ -169,6 +169,44 @@ impl Daemon {
             }
         });
 
+        // Spawn graphics detection polling task
+        let notify_tx_graphics = notify_tx.clone();
+        let wm_graphics = self.wm.clone();
+        let mut graphics_shutdown = shutdown_tx.subscribe();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_millis(500)) => {
+                        let mut wm = wm_graphics.lock().await;
+                        for workspace in &mut wm.workspaces {
+                            for window in workspace {
+                                if let Ok(detected) = window.pty_pane.graphics_detected.lock() {
+                                    if *detected && !window.graphics_seen {
+                                        window.graphics_seen = true;
+                                        let msg = format!("Graphics detected in {}: Kitty/Sixel rendering not yet supported in-grid", window.title);
+                                        let _ = notify_tx_graphics.send(msg);
+                                    }
+                                }
+                            }
+                        }
+                        if let Some(ref mut scratch) = &mut wm.scratch {
+                            if let Ok(detected) = scratch.pty_pane.graphics_detected.lock() {
+                                if *detected && !scratch.graphics_seen {
+                                    scratch.graphics_seen = true;
+                                    let msg = format!("Graphics detected in {}: Kitty/Sixel rendering not yet supported in-grid", scratch.title);
+                                    let _ = notify_tx_graphics.send(msg);
+                                }
+                            }
+                        }
+                    }
+                    _ = graphics_shutdown.changed() => {
+                        if *graphics_shutdown.borrow() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
 
         // Accept client connections until Shutdown
         loop {
@@ -1006,6 +1044,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                             screen_buffer: None,
                             grid: w.pty_pane.get_grid(),
                             is_floating: w.is_floating,
+                            graphics_seen: w.graphics_seen,
                         }
                     } else {
                         WindowSnapshot {
@@ -1016,6 +1055,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                             screen_buffer: w.pty_pane.get_screen_buffer(),
                             grid: None,
                             is_floating: w.is_floating,
+                            graphics_seen: w.graphics_seen,
                         }
                     }
                 })
@@ -1048,6 +1088,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                 screen_buffer: None,
                 grid: s.pty_pane.get_grid(),
                 is_floating: s.is_floating,
+                graphics_seen: s.graphics_seen,
             }
         } else {
             WindowSnapshot {
@@ -1058,6 +1099,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                 screen_buffer: s.pty_pane.get_screen_buffer(),
                 grid: None,
                 is_floating: s.is_floating,
+                graphics_seen: s.graphics_seen,
             }
         }
     });
