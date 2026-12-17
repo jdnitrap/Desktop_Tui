@@ -15,6 +15,7 @@ pub enum AppMode {
     ClipboardHistory,
     CopyMode,
     NotificationCenter,
+    Rename,
 }
 
 #[derive(Debug, Clone)]
@@ -119,6 +120,7 @@ pub fn draw_status_bar(f: &mut Frame, area: Rect, mode: AppMode, theme: ThemeMod
         AppMode::CopyMode => " | COPY",
         AppMode::NotificationCenter => " | NOTIFY",
         AppMode::ConfirmExit => " | EXIT",
+        AppMode::Rename => " | RENAME",
     };
     if !mode_hint.is_empty() {
         status_text.push_str(mode_hint);
@@ -523,6 +525,7 @@ pub fn draw_prefix_hint(f: &mut Frame, area: Rect, theme: ThemeMode) {
         Line::raw("t       — Toggle theme").style(Theme::style_text(theme)),
         Line::raw("s       — Toggle scratch pane").style(Theme::style_text(theme)),
         Line::raw("b       — Toggle broadcast input").style(Theme::style_text(theme)),
+        Line::raw(",       — Rename focused window").style(Theme::style_text(theme)),
         Line::raw("v       — Clipboard history").style(Theme::style_text(theme)),
         Line::raw("[       — Copy mode (yank visible pane)").style(Theme::style_text(theme)),
         Line::raw("n       — Notification center").style(Theme::style_text(theme)),
@@ -559,6 +562,68 @@ pub fn draw_prefix_hint(f: &mut Frame, area: Rect, theme: ThemeMode) {
         .style(Theme::style_text(theme))
         .alignment(Alignment::Left);
     f.render_widget(paragraph, inner);
+}
+
+pub fn draw_rename_prompt(f: &mut Frame, area: Rect, input: &str, theme: ThemeMode) {
+    let dialog_width = 50_u16.min(area.width.saturating_sub(4)).max(30);
+    let dialog_height = 7_u16;
+    let dialog_x = (area.width.saturating_sub(dialog_width)) / 2;
+    let dialog_y = (area.height.saturating_sub(dialog_height)) / 2;
+
+    let dialog_area = Rect {
+        x: dialog_x,
+        y: dialog_y,
+        width: dialog_width,
+        height: dialog_height,
+    };
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" ◇ Rename ")
+        .border_style(Theme::style_accent(theme))
+        .style(Theme::style_panel(theme));
+
+    f.render_widget(Clear, dialog_area);
+    f.render_widget(block.clone(), dialog_area);
+
+    let inner = block.inner(dialog_area);
+
+    if inner.height < 2 {
+        return;
+    }
+
+    let input_area = Rect {
+        x: inner.x,
+        y: inner.y,
+        width: inner.width,
+        height: 1,
+    };
+
+    let help_area = Rect {
+        x: inner.x,
+        y: inner.y + 1,
+        width: inner.width,
+        height: inner.height.saturating_sub(1),
+    };
+
+    let display_input = if input.len() > (input_area.width as usize).saturating_sub(3) {
+        let take = (input_area.width as usize).saturating_sub(4);
+        format!("…{}", input.chars().skip(input.len().saturating_sub(take)).collect::<String>())
+    } else {
+        input.to_string()
+    };
+
+    let input_text = format!("{}_", display_input);
+    let input_para = Paragraph::new(input_text)
+        .style(Theme::style_button_active(theme));
+    f.render_widget(input_para, input_area);
+
+    let help_lines = vec![
+        Line::raw("Enter — confirm · Esc — cancel").style(Theme::style_accent(theme)),
+    ];
+    let help_para = Paragraph::new(help_lines)
+        .style(Theme::style_text(theme));
+    f.render_widget(help_para, help_area);
 }
 
 /// Draw copy-mode overlay over the workspace content area (below status, above dock).

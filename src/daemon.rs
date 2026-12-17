@@ -521,6 +521,11 @@ async fn handle_client(
                                         .await?;
                                     continue;
                                 }
+                                ClientMessage::SetWindowTitle { title } => {
+                                    let mut wm_guard = wm.lock().await;
+                                    wm_guard.set_focused_title(title);
+                                    drop(wm_guard);
+                                }
                             }
 
                             let state = make_daemon_state(&wm, &theme).await;
@@ -579,10 +584,13 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
             windows: windows
                 .iter()
                 .map(|w| {
-                    let title = w
-                        .pty_pane
-                        .get_osc_title()
-                        .unwrap_or_else(|| w.title.clone());
+                    let title = if w.title_locked {
+                        w.title.clone()
+                    } else {
+                        w.pty_pane
+                            .get_osc_title()
+                            .unwrap_or_else(|| w.title.clone())
+                    };
                     if w.focused {
                         WindowSnapshot {
                             id: w.id.clone(),
@@ -615,7 +623,13 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
     };
 
     let scratch = wm.scratch.as_ref().map(|s| {
-        let title = s.pty_pane.get_osc_title().unwrap_or_else(|| s.title.clone());
+        let title = if s.title_locked {
+            s.title.clone()
+        } else {
+            s.pty_pane
+                .get_osc_title()
+                .unwrap_or_else(|| s.title.clone())
+        };
         if s.focused {
             WindowSnapshot {
                 id: s.id.clone(),

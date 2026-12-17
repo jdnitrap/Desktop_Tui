@@ -40,6 +40,7 @@ pub struct Client {
     copy_cursor: (usize, usize),
     copy_anchor: Option<(usize, usize)>,
     copy_selecting: bool,
+    rename_input: String,
 }
 
 fn has_graphical_display() -> bool {
@@ -197,6 +198,7 @@ impl Client {
             copy_cursor: (0, 0),
             copy_anchor: None,
             copy_selecting: false,
+            rename_input: String::new(),
         })
     }
 
@@ -347,6 +349,7 @@ impl Client {
                 }
             }
             AppMode::CopyMode => self.handle_copy_mode_key(key).await?,
+            AppMode::Rename => self.handle_rename_key(key).await?,
             AppMode::Normal => {
                 if key.code == KeyCode::Tab && key.modifiers.contains(crossterm::event::KeyModifiers::ALT) {
                     self.mode = AppMode::Switcher;
@@ -630,6 +633,39 @@ impl Client {
                 self.prefix_active = false;
                 self.mode = AppMode::Normal;
             }
+            KeyCode::Char(',') => {
+                let state = self.state.lock().unwrap();
+                let focused_title = if let Some(scratch) = state.scratch.as_ref() {
+                    if scratch.focused {
+                        Some(scratch.title.clone())
+                    } else {
+                        state
+                            .workspaces
+                            .get(state.active_workspace)
+                            .and_then(|ws| {
+                                ws.windows
+                                    .iter()
+                                    .find(|w| w.focused)
+                                    .map(|w| w.title.clone())
+                            })
+                    }
+                } else {
+                    state
+                        .workspaces
+                        .get(state.active_workspace)
+                        .and_then(|ws| {
+                            ws.windows
+                                .iter()
+                                .find(|w| w.focused)
+                                .map(|w| w.title.clone())
+                        })
+                };
+                drop(state);
+
+                self.rename_input = focused_title.unwrap_or_default();
+                self.mode = AppMode::Rename;
+                self.prefix_active = false;
+            }
             KeyCode::Char('?') => {
                 // Stay in prefix mode so the cheatsheet overlay remains visible.
             }
@@ -761,6 +797,38 @@ impl Client {
             }
             _ => {}
         }
+        Ok(())
+    }
+
+    async fn handle_rename_key(&mut self, key: crossterm::event::KeyEvent) -> Result<()> {
+        use crossterm::event::KeyCode;
+
+        match key.code {
+            KeyCode::Esc => {
+                self.mode = AppMode::Normal;
+                self.rename_input.clear();
+            }
+            KeyCode::Enter => {
+                if !self.rename_input.is_empty() {
+                    let msg = ClientMessage::SetWindowTitle {
+                        title: self.rename_input.clone(),
+                    };
+                    let mut json = serde_json::to_string(&msg)?;
+                    json.push('\n');
+                    self.tx.send(json.into_bytes())?;
+                }
+                self.mode = AppMode::Normal;
+                self.rename_input.clear();
+            }
+            KeyCode::Backspace => {
+                self.rename_input.pop();
+            }
+            KeyCode::Char(c) => {
+                self.rename_input.push(c);
+            }
+            _ => {}
+        }
+
         Ok(())
     }
 
@@ -1264,10 +1332,11 @@ impl Client {
             return Ok(());
         }
 
-        // Don't forward workspace mouse to daemon while Tray/Clipboard/CopyMode is open
+        // Don't forward workspace mouse to daemon while overlay modes are open
         if self.mode == AppMode::Tray
             || self.mode == AppMode::ClipboardHistory
             || self.mode == AppMode::CopyMode
+            || self.mode == AppMode::Rename
         {
             return Ok(());
         }
@@ -1560,6 +1629,9 @@ impl Client {
                     let rect = ui::notification_center_panel_rect(size);
                     ui::draw_notification_center(f, rect, &log, theme);
                 }
+            }
+            AppMode::Rename => {
+                ui::draw_rename_prompt(f, size, &self.rename_input, theme);
             }
             AppMode::Normal | AppMode::Prefix => {}
         }

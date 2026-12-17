@@ -19,6 +19,7 @@ pub enum TileLayout {
 pub struct ManagedWindow {
     pub id: String,
     pub title: String,
+    pub title_locked: bool,
     pub command: String,
     pub pty_pane: PtyPane,
     pub focused: bool,
@@ -109,6 +110,7 @@ impl WindowManager {
             } else {
                 title.to_string()
             },
+            title_locked: false,
             command: cmdline,
             pty_pane,
             focused: true,
@@ -292,6 +294,7 @@ impl WindowManager {
             self.scratch = Some(ManagedWindow {
                 id,
                 title: "scratch".to_string(),
+                title_locked: false,
                 command: shell,
                 pty_pane: pty,
                 focused: true,
@@ -330,5 +333,12 @@ impl WindowManager {
     pub fn toggle_broadcast(&mut self) -> bool {
         self.broadcast = !self.broadcast;
         self.broadcast
+    }
+
+    pub fn set_focused_title(&mut self, title: String) {
+        if let Some(window) = self.get_focused_window() {
+            window.title = title;
+            window.title_locked = true;
+        }
     }
 }

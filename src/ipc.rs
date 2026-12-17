@@ -54,6 +54,8 @@ pub enum ClientMessage {
     SetTheme { theme: String },
     /// Toggle broadcast mode
     ToggleBroadcast,
+    /// Set the focused window's title
+    SetWindowTitle { title: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
