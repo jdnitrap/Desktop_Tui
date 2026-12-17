@@ -1482,6 +1482,46 @@ impl Client {
                     };
                     self.draw_pane_snapshot(f, pane_area, window, theme);
                 }
+            } else if layout == "master" && n >= 2 {
+                // Master layout: focused window on left (60%), others stacked on right
+                let master_width = workspace_area.width * 3 / 5;
+                let stack_width = workspace_area.width - master_width;
+                let focused_idx = workspace.windows.iter().position(|w| w.focused).unwrap_or(0);
+                
+                // Draw focused window on left
+                let focused_window = &workspace.windows[focused_idx];
+                let pane_area = Rect {
+                    x: workspace_area.x,
+                    y: workspace_area.y,
+                    width: master_width,
+                    height: workspace_area.height,
+                };
+                self.draw_pane_snapshot(f, pane_area, focused_window, theme);
+                
+                // Draw stacked windows on right
+                let stack_count = n - 1;
+                if stack_count > 0 {
+                    let stack_height = workspace_area.height / stack_count as u16;
+                    let mut stack_idx = 0;
+                    for (idx, window) in workspace.windows.iter().enumerate() {
+                        if idx != focused_idx {
+                            let y = workspace_area.y + stack_idx as u16 * stack_height;
+                            let height = if stack_idx + 1 == stack_count {
+                                workspace_area.y + workspace_area.height - y
+                            } else {
+                                stack_height
+                            };
+                            let pane_area = Rect {
+                                x: workspace_area.x + master_width,
+                                y,
+                                width: stack_width,
+                                height,
+                            };
+                            self.draw_pane_snapshot(f, pane_area, window, theme);
+                            stack_idx += 1;
+                        }
+                    }
+                }
             } else if layout == "monocle" || layout == "single" || n < 2 {
                 // Monocle/Single layout or n < 2: draw only focused window in full area
                 let window = workspace

@@ -14,6 +14,7 @@ pub enum TileLayout {
     VSplit,
     HSplit,
     Monocle,
+    Master,
 }
 
 pub struct ManagedWindow {
@@ -224,6 +225,29 @@ impl WindowManager {
                     vec![(0, 0, width, height)]
                 }
             }
+            TileLayout::Master if !windows.is_empty() => {
+                if windows.len() == 1 {
+                    vec![(0, 0, width, height)]
+                } else if let Some(focused_idx) = windows.iter().position(|w| w.focused) {
+                    let master_width = std::cmp::max(2, width * 3 / 5);
+                    let stack_width = width - master_width;
+                    let stack_height_base = height / (windows.len() - 1) as u16;
+                    
+                    (0..windows.len())
+                        .map(|i| {
+                            if i == focused_idx {
+                                (0, 0, master_width, height)
+                            } else {
+                                let stack_idx = if i < focused_idx { i } else { i - 1 };
+                                let y = stack_idx as u16 * stack_height_base;
+                                (master_width, y, stack_width, stack_height_base)
+                            }
+                        })
+                        .collect()
+                } else {
+                    vec![(0, 0, width, height)]
+                }
+            }
             _ => {
                 (0..windows.len())
                     .map(|_| (0, 0, 1, 1))
@@ -271,7 +295,8 @@ impl WindowManager {
             TileLayout::Single => TileLayout::VSplit,
             TileLayout::VSplit => TileLayout::HSplit,
             TileLayout::HSplit => TileLayout::Monocle,
-            TileLayout::Monocle => TileLayout::Single,
+            TileLayout::Monocle => TileLayout::Master,
+            TileLayout::Master => TileLayout::Single,
         };
     }
 

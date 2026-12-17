@@ -65,6 +65,7 @@ impl Daemon {
             "vsplit" => crate::wm::TileLayout::VSplit,
             "hsplit" => crate::wm::TileLayout::HSplit,
             "monocle" => crate::wm::TileLayout::Monocle,
+            "master" => crate::wm::TileLayout::Master,
             _ => crate::wm::TileLayout::Single,
         };
 
@@ -372,6 +373,22 @@ async fn handle_client(
                                                         mouse.column.saturating_sub(pane_left) + 1;
                                                     (idx, local_col, mouse.row)
                                                 }
+                                                crate::wm::TileLayout::Master if n >= 2 => {
+                                                    let master_w = (ws_w * 3 / 5).max(2);
+                                                    if mouse.column < master_w {
+                                                        let focused_idx = wm_guard.workspaces[wm_guard.active_workspace].iter().position(|w| w.focused).unwrap_or(0);
+                                                        (focused_idx, mouse.column + 1, mouse.row)
+                                                    } else {
+                                                        let stack_w = ws_w - master_w;
+                                                        let h = (ws_h / (n - 1) as u16).max(1);
+                                                        let stack_row = mouse.row.saturating_sub(ws_y);
+                                                        let idx_offset = (stack_row / h).min((n - 1) as u16 - 1) as usize;
+                                                        let focused_idx = wm_guard.workspaces[wm_guard.active_workspace].iter().position(|w| w.focused).unwrap_or(0);
+                                                        let stack_idx = if idx_offset >= focused_idx { idx_offset + 1 } else { idx_offset };
+                                                        let local_col = mouse.column.saturating_sub(master_w) + 1;
+                                                        (stack_idx, local_col, mouse.row)
+                                                    }
+                                                }
                                                 _ => (0usize, mouse.column + 1, mouse.row),
                                             };
 
@@ -417,6 +434,22 @@ async fn handle_client(
                                             drop(wm_guard);
                                             continue;
                                         }
+                                        crate::wm::TileLayout::Master if n >= 2 => {
+                                            let master_w = (ws_w * 3 / 5).max(2);
+                                            if mouse.column < master_w {
+                                                if let Some(idx) = wm_guard.workspaces[wm_guard.active_workspace].iter().position(|w| w.focused) {
+                                                    wm_guard.focus_window(idx);
+                                                }
+                                            } else {
+                                                let stack_w = ws_w - master_w;
+                                                let h = (ws_h / (n - 1) as u16).max(1);
+                                                let stack_row = mouse.row.saturating_sub(ws_y);
+                                                let idx_offset = (stack_row / h).min((n - 1) as u16 - 1) as usize;
+                                                let focused_idx = wm_guard.workspaces[wm_guard.active_workspace].iter().position(|w| w.focused).unwrap_or(0);
+                                                let pane_idx = if idx_offset >= focused_idx { idx_offset + 1 } else { idx_offset };
+                                                wm_guard.focus_window(pane_idx.min(n - 1));
+                                            }
+                                        }
                                         _ => {
                                             wm_guard.focus_window(0);
                                         }
@@ -448,8 +481,21 @@ async fn handle_client(
                                         }
                                         _ => (cols.max(2), rows.max(2)),
                                     };
-                                    for window in wm_guard.workspaces[ws].iter_mut() {
-                                        let _ = window.pty_pane.resize(per_cols, per_rows);
+                                    if wm_guard.layout == crate::wm::TileLayout::Master && n >= 2 {
+                                        let master_cols = std::cmp::max(2, cols * 3 / 5);
+                                        let stack_cols = cols - master_cols;
+                                        let stack_rows = (rows / (n - 1)).max(2);
+                                        for window in wm_guard.workspaces[ws].iter_mut() {
+                                            if window.focused {
+                                                let _ = window.pty_pane.resize(master_cols, rows.max(2));
+                                            } else {
+                                                let _ = window.pty_pane.resize(stack_cols.max(2), stack_rows);
+                                            }
+                                        }
+                                    } else {
+                                        for window in wm_guard.workspaces[ws].iter_mut() {
+                                            let _ = window.pty_pane.resize(per_cols, per_rows);
+                                        }
                                     }
                                     if let Some(scratch) = wm_guard.scratch.as_mut() {
                                         let _ = scratch.pty_pane.resize(cols.max(2), rows.max(2));
@@ -620,6 +666,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
         crate::wm::TileLayout::VSplit => "vsplit",
         crate::wm::TileLayout::HSplit => "hsplit",
         crate::wm::TileLayout::Monocle => "monocle",
+        crate::wm::TileLayout::Master => "master",
     };
 
     let scratch = wm.scratch.as_ref().map(|s| {
@@ -791,6 +838,7 @@ async fn save_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
             crate::wm::TileLayout::VSplit => "vsplit".to_string(),
             crate::wm::TileLayout::HSplit => "hsplit".to_string(),
             crate::wm::TileLayout::Monocle => "monocle".to_string(),
+            crate::wm::TileLayout::Master => "master".to_string(),
         },
     };
 
