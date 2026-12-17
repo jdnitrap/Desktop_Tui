@@ -310,12 +310,21 @@ async fn handle_client(
                                         _ => {}
                                     }
 
+                                    let broadcast = wm_guard.broadcast;
+                                    let active_ws = wm_guard.active_workspace;
                                     drop(wm_guard);
 
                                     if should_send_to_pty {
                                         let key = KeyEvent::new(code, modifiers);
-                                        if let Some(window) = wm.lock().await.get_focused_window() {
-                                            let _ = window.pty_pane.send_key(key).await;
+                                        if broadcast {
+                                            let mut wm_guard = wm.lock().await;
+                                            for window in wm_guard.workspaces[active_ws].iter_mut() {
+                                                let _ = window.pty_pane.send_key(key).await;
+                                            }
+                                        } else {
+                                            if let Some(window) = wm.lock().await.get_focused_window() {
+                                                let _ = window.pty_pane.send_key(key).await;
+                                            }
                                         }
                                         continue;
                                     }
@@ -450,8 +459,16 @@ async fn handle_client(
                                 }
                                 ClientMessage::Paste { text } => {
                                     let mut wm_guard = wm.lock().await;
-                                    if let Some(window) = wm_guard.get_focused_window() {
-                                        let _ = window.pty_pane.send_bytes(text.as_bytes()).await;
+                                    let broadcast = wm_guard.broadcast;
+                                    let active_ws = wm_guard.active_workspace;
+                                    if broadcast {
+                                        for window in wm_guard.workspaces[active_ws].iter_mut() {
+                                            let _ = window.pty_pane.send_bytes(text.as_bytes()).await;
+                                        }
+                                    } else {
+                                        if let Some(window) = wm_guard.get_focused_window() {
+                                            let _ = window.pty_pane.send_bytes(text.as_bytes()).await;
+                                        }
                                     }
                                     continue;
                                 }
@@ -494,6 +511,15 @@ async fn handle_client(
                                         _ => crate::theme::ThemeMode::Night,
                                     };
                                     *theme.lock().await = valid_theme;
+                                }
+                                ClientMessage::ToggleBroadcast => {
+                                    let mut wm_guard = wm.lock().await;
+                                    wm_guard.toggle_broadcast();
+                                    drop(wm_guard);
+                                    let state = make_daemon_state(&wm, &theme).await;
+                                    write_daemon_msg(&mut writer, &DaemonMessage::StateUpdate(state))
+                                        .await?;
+                                    continue;
                                 }
                             }
 
@@ -617,6 +643,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
         theme: theme.to_string(),
         layout: layout.to_string(),
         scratch,
+        broadcast: wm.broadcast,
     }
 }
 

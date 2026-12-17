@@ -52,6 +52,8 @@ pub enum ClientMessage {
     FocusTiles,
     /// Set theme: "night" or "print"
     SetTheme { theme: String },
+    /// Toggle broadcast mode
+    ToggleBroadcast,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -85,6 +87,8 @@ pub struct DaemonState {
     pub layout: String,
     #[serde(default)]
     pub scratch: Option<WindowSnapshot>,
+    #[serde(default)]
+    pub broadcast: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

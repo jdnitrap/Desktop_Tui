@@ -622,6 +622,14 @@ impl Client {
                 self.prefix_active = false;
                 self.mode = AppMode::Normal;
             }
+            KeyCode::Char('b') => {
+                let msg = ClientMessage::ToggleBroadcast;
+                let mut json = serde_json::to_string(&msg)?;
+                json.push('\n');
+                self.tx.send(json.into_bytes())?;
+                self.prefix_active = false;
+                self.mode = AppMode::Normal;
+            }
             KeyCode::Char('?') => {
                 // Stay in prefix mode so the cheatsheet overlay remains visible.
             }
@@ -1354,7 +1362,7 @@ impl Client {
         } else {
             self.mode
         };
-        ui::draw_status_bar(f, status_bar_area, status_mode, theme);
+        ui::draw_status_bar(f, status_bar_area, status_mode, theme, state.broadcast);
 
         let workspace_height = size.height.saturating_sub(2);
         let workspace_area = Rect {

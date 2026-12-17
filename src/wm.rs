@@ -32,6 +32,7 @@ pub struct WindowManager {
     /// Last client-reported content size (cols, rows) for new PTYs.
     pub last_size: (u16, u16),
     pub scratch: Option<ManagedWindow>,
+    pub broadcast: bool,
 }
 
 impl WindowManager {
@@ -47,6 +48,7 @@ impl WindowManager {
             layout: TileLayout::Single,
             last_size: (80, 24),
             scratch: None,
+            broadcast: false,
         }
     }
 
@@ -323,5 +325,10 @@ impl WindowManager {
 
     pub fn scratch_focused(&self) -> bool {
         self.scratch.as_ref().map(|s| s.focused).unwrap_or(false)
+    }
+
+    pub fn toggle_broadcast(&mut self) -> bool {
+        self.broadcast = !self.broadcast;
+        self.broadcast
     }
 }

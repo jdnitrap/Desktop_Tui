@@ -60,7 +60,7 @@ pub fn scratch_panel_rect(full: Rect) -> Rect {
     }
 }
 
-pub fn draw_status_bar(f: &mut Frame, area: Rect, mode: AppMode, theme: ThemeMode) {
+pub fn draw_status_bar(f: &mut Frame, area: Rect, mode: AppMode, theme: ThemeMode, broadcast: bool) {
     use chrono::Local;
 
     let now = Local::now();
@@ -122,6 +122,10 @@ pub fn draw_status_bar(f: &mut Frame, area: Rect, mode: AppMode, theme: ThemeMod
     };
     if !mode_hint.is_empty() {
         status_text.push_str(mode_hint);
+    }
+
+    if broadcast {
+        status_text.push_str(" | BCAST");
     }
 
     // Keep within the bar width (truncate with ellipsis).
@@ -518,6 +522,7 @@ pub fn draw_prefix_hint(f: &mut Frame, area: Rect, theme: ThemeMode) {
         Line::raw("l       — Cycle layout (single/vsplit/hsplit/monocle)").style(Theme::style_text(theme)),
         Line::raw("t       — Toggle theme").style(Theme::style_text(theme)),
         Line::raw("s       — Toggle scratch pane").style(Theme::style_text(theme)),
+        Line::raw("b       — Toggle broadcast input").style(Theme::style_text(theme)),
         Line::raw("v       — Clipboard history").style(Theme::style_text(theme)),
         Line::raw("[       — Copy mode (yank visible pane)").style(Theme::style_text(theme)),
         Line::raw("n       — Notification center").style(Theme::style_text(theme)),
