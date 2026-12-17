@@ -101,6 +101,18 @@ pub fn draw_status_bar(f: &mut Frame, area: Rect, mode: AppMode, theme: ThemeMod
     if let Some(vol) = crate::sys::audio_volume_percent() {
         chips.push(format!("vol {}%", vol));
     }
+    if let Some((powered, connected)) = crate::sys::bluetooth_status() {
+        let bt_text = if powered {
+            if connected {
+                "bt on*".to_string()
+            } else {
+                "bt on".to_string()
+            }
+        } else {
+            "bt off".to_string()
+        };
+        chips.push(bt_text);
+    }
 
     if !chips.is_empty() {
         status_text.push_str("| ");
@@ -246,10 +258,25 @@ pub fn draw_tray(f: &mut Frame, full: Rect, theme: ThemeMode) {
         .map(|vol| format!("Volume: {}%", vol))
         .unwrap_or_else(|| "Volume: n/a".to_string());
 
+    let bluetooth_text = crate::sys::bluetooth_status()
+        .map(|(powered, connected)| {
+            if powered {
+                if connected {
+                    "Bluetooth: on (connected)".to_string()
+                } else {
+                    "Bluetooth: on".to_string()
+                }
+            } else {
+                "Bluetooth: off".to_string()
+            }
+        })
+        .unwrap_or_else(|| "Bluetooth: n/a".to_string());
+
     let lines = vec![
         Line::raw(battery_text).style(Theme::style_text(theme)),
         Line::raw(network_text).style(Theme::style_text(theme)),
         Line::raw(volume_text).style(Theme::style_text(theme)),
+        Line::raw(bluetooth_text).style(Theme::style_text(theme)),
         Line::raw("").style(Theme::style_text(theme)),
         Line::raw("Esc / click outside to close").style(Theme::style_accent(theme)),
     ];

@@ -258,6 +258,78 @@ fn parse_wpctl_volume(output: &str) -> Option<u8> {
     None
 }
 
+/// Parse an rfkill output line for Bluetooth soft-block state.
+/// Supports:
+/// - `rfkill -o TYPE,SOFT,HARD list` → `bluetooth unblocked unblocked`
+/// - default `rfkill list` style → `0 bluetooth hci0 unblocked unblocked`
+/// Returns Some(powered) when the line is a bluetooth row; None otherwise.
+fn parse_rfkill_line(line: &str) -> Option<bool> {
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    if parts.is_empty() || parts[0].eq_ignore_ascii_case("TYPE") {
+        return None;
+    }
+    // -o TYPE,SOFT,HARD
+    if parts[0] == "bluetooth" && parts.len() >= 2 {
+        return Some(parts[1] == "unblocked");
+    }
+    // default: ID TYPE DEVICE SOFT HARD
+    if parts.len() >= 4 && parts[1] == "bluetooth" {
+        return Some(parts[3] == "unblocked");
+    }
+    None
+}
+
+/// Bluetooth radio state from rfkill or sysfs.
+/// Returns Some((powered, connected_hint)) where powered means soft-unblock
+/// and connected_hint is true if any connected device is detected.
+/// Returns None if no Bluetooth adapter found.
+pub fn bluetooth_status() -> Option<(bool, /*connected*/ bool)> {
+    // Try rfkill first
+    if let Ok(output) = std::process::Command::new("rfkill")
+        .args(["-o", "TYPE,SOFT,HARD", "list"])
+        .output()
+    {
+        if output.status.success() {
+            let stdout = String::from_utf8(output.stdout).ok()?;
+            for line in stdout.lines() {
+                if let Some(powered) = parse_rfkill_line(line) {
+                    // For now, just return powered state; connected_hint is cheap (always false)
+                    return Some((powered, false));
+                }
+            }
+        }
+    }
+
+    // Fallback: check sysfs for any hci device
+    let dir = Path::new("/sys/class/bluetooth");
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if name.starts_with("hci") {
+                // Check rfkill subdirectory for state
+                let rfkill_state = entry.path().join("rfkill");
+                if let Ok(rfkill_entries) = fs::read_dir(&rfkill_state) {
+                    for rfkill_entry in rfkill_entries.flatten() {
+                        let rfkill_name = rfkill_entry.file_name();
+                        let Some(rfkill_name) = rfkill_name.to_str() else { continue };
+                        if rfkill_name.starts_with("rfkill") {
+                            let state_path = rfkill_entry.path().join("state");
+                            if let Ok(state_str) = fs::read_to_string(&state_path) {
+                                let powered = state_str.trim() == "0"; // 0 = unblocked, 1 = blocked
+                                return Some((powered, false));
+                            }
+                        }
+                    }
+                }
+                return Some((false, false)); // hci device found but rfkill state not readable
+            }
+        }
+    }
+
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,5 +399,42 @@ mod tests {
     #[test]
     fn audio_volume_percent_probes() {
         audio_volume_percent();
+    }
+
+    #[test]
+    fn parse_rfkill_line_bluetooth_unblocked() {
+        let line = "0 bluetooth hci0  unblocked  unblocked";
+        assert_eq!(parse_rfkill_line(line), Some(true));
+    }
+
+    #[test]
+    fn parse_rfkill_line_o_format_unblocked() {
+        assert_eq!(
+            parse_rfkill_line("bluetooth unblocked unblocked"),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn parse_rfkill_line_bluetooth_blocked() {
+        let line = "0 bluetooth hci0  blocked  unblocked";
+        assert_eq!(parse_rfkill_line(line), Some(false));
+    }
+
+    #[test]
+    fn parse_rfkill_line_non_bluetooth() {
+        let line = "1 wlan wlan0  unblocked  unblocked";
+        assert_eq!(parse_rfkill_line(line), None);
+    }
+
+    #[test]
+    fn parse_rfkill_line_malformed() {
+        let line = "incomplete";
+        assert_eq!(parse_rfkill_line(line), None);
+    }
+
+    #[test]
+    fn bluetooth_status_probes() {
+        bluetooth_status();
     }
 }
