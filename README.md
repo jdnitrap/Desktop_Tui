@@ -539,6 +539,23 @@ Desktop_TUI has full mouse support. Requires a terminal that supports mouse repo
 
 Mouse is automatically enabled on startup and disabled on exit. If running nested in tmux/zellij, ensure mouse is enabled in the multiplexer: `set -g mouse on`.
 
+### GPM Repeater Support (Linux Console)
+
+On bare Linux consoles without graphical mouse support, Desktop_TUI can read mouse events from GPM (General Purpose Mouse) repeater:
+
+```bash
+# Build with GPM support
+cargo build --features gpm
+
+# Start GPM repeater in another terminal
+gpm -R  # Creates /dev/gpmdata repeater FIFO
+
+# Launch Desktop_TUI
+./target/debug/desktop-tui
+```
+
+If the FIFO is not present, the feature gracefully degrades and Desktop_TUI continues without mouse input. The default build (without `--features gpm`) is unaffected.
+
 ## Clipboard (OSC 52)
 
 When you copy text inside a PTY app (vim, etc.) that uses OSC 52 to set the clipboard:

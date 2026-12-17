@@ -49,6 +49,8 @@ pub struct Client {
     layout_input: String,
     hints_enabled: bool,
     hints_position: String,
+    #[cfg(feature = "gpm")]
+    gpm: crate::input::GpmMouse,
 }
 
 fn has_graphical_display() -> bool {
@@ -172,6 +174,9 @@ impl Client {
 
         let all_apps = crate::config::Config::discover_apps().unwrap_or_default();
 
+        #[cfg(feature = "gpm")]
+        let gpm = crate::input::GpmMouse::open();
+
         // Empty session: open a shell so attach is never a blank desk.
         {
             let empty = {
@@ -242,6 +247,8 @@ impl Client {
             layout_input: String::new(),
             hints_enabled: config.hints,
             hints_position: config.hints_position,
+            #[cfg(feature = "gpm")]
+            gpm,
         })
     }
 
@@ -305,6 +312,11 @@ impl Client {
                         self.handle_key(key).await?;
                     }
                     Event::Mouse(mouse) => {
+                        #[cfg(feature = "gpm")]
+                        if !self.gpm.available {
+                            self.handle_mouse(mouse).await?;
+                        }
+                        #[cfg(not(feature = "gpm"))]
                         self.handle_mouse(mouse).await?;
                     }
                     Event::Resize(cols, rows) => {
@@ -318,6 +330,17 @@ impl Client {
                 if ticks_since_sync >= 4 {
                     ticks_since_sync = 0;
                     self.send_sync()?;
+                }
+            }
+
+            #[cfg(feature = "gpm")]
+            {
+                if self.gpm.available {
+                    let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
+                    let events = self.gpm.poll_events(cols, rows);
+                    for gpm_event in events {
+                        self.handle_gpm_click(gpm_event).await?;
+                    }
                 }
             }
         }
@@ -1329,6 +1352,32 @@ impl Client {
         json.push('\n');
         self.tx.send(json.into_bytes())?;
 
+        Ok(())
+    }
+
+    #[cfg(feature = "gpm")]
+    async fn handle_gpm_click(&mut self, click: crate::input::GpmClick) -> Result<()> {
+        let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
+        if rows < 3 {
+            return Ok(());
+        }
+
+        let (ws_y, ws_h, _) = crate::wm::workspace_chrome(cols, rows, self.hints_enabled, &self.hints_position);
+        let chrome_bottom = rows.saturating_sub(ws_y + ws_h);
+
+        let msg = ClientMessage::Mouse(SerializedMouseEvent {
+            column: click.column,
+            row: click.row,
+            button: click.button,
+            kind: click.kind.to_string(),
+            cols,
+            rows,
+            chrome_top: ws_y,
+            chrome_bottom,
+        });
+        let mut json = serde_json::to_string(&msg)?;
+        json.push('\n');
+        self.tx.send(json.into_bytes())?;
         Ok(())
     }
 

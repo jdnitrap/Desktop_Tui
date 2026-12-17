@@ -60,7 +60,7 @@ See `README.md` for install and usage, `docs/LAYOUTS.md` for layout files, `CHAN
 | Float | Toggle + hit-test + overlay + session persist | No drag-move / edge-resize |
 | Layout files | Apply global enum | No real per-workspace layout map; no `default_layout` in config; CLI `--workspace` not implemented |
 | Hints | Config + prefix help | Hint row can disagree with daemon mouse / PTY `content_size` math |
-| gpm | Feature `gpm` probes `/dev/gpmdata` | Detection/log only — no protocol parse → mouse events |
+| gpm | Feature `gpm` reads `/dev/gpmdata` repeater events | Needs `gpm -R` running; default build unaffected |
 | GUI apps | Spawn when display exists | No nested compositor (cage/labwc) |
 | NixOS rebuild | Copy command string | No privileged rebuild/switch from the TUI |
 | Session restore | Layout + titles + cwd + float flag | Fresh processes (no full env/PTY resurrection) |

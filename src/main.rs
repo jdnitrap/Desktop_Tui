@@ -131,9 +131,6 @@ async fn ensure_daemon_process() -> Result<()> {
 }
 
 async fn daemon_command() -> Result<()> {
-    #[cfg(feature = "gpm")]
-    let _gpm = input::GpmDetector::new()?;
-
     let daemon = daemon::Daemon::new().await?;
     daemon.run().await?;
     Ok(())

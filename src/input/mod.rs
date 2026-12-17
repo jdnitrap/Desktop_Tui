@@ -4,4 +4,4 @@
 pub mod gpm;
 
 #[cfg(feature = "gpm")]
-pub use gpm::GpmDetector;
+pub use gpm::{GpmMouse, GpmClick};
