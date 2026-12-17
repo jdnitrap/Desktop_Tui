@@ -389,3 +389,54 @@ impl WindowManager {
         }
     }
 }
+
+pub fn workspace_content_box(term_cols: u16, term_rows: u16) -> (u16, u16, u16, u16) {
+    let ws_x = 0u16;
+    let ws_y = 1u16;
+    let ws_h = term_rows.saturating_sub(2);
+    let ws_w = term_cols;
+    (ws_x, ws_y, ws_w, ws_h)
+}
+
+pub fn float_overlay_rect(ws_x: u16, ws_y: u16, ws_w: u16, ws_h: u16) -> (u16, u16, u16, u16) {
+    let float_width = ((ws_w as f32 * 0.5).max(40.0).min(ws_w as f32)) as u16;
+    let float_height = ((ws_h as f32 * 0.5).max(10.0).min(ws_h as f32)) as u16;
+    let float_x = ws_x + ws_w.saturating_sub(float_width) / 2;
+    let float_y = ws_y + ws_h.saturating_sub(float_height) / 2;
+    (float_x, float_y, float_width, float_height)
+}
+
+pub fn point_in_rect(col: u16, row: u16, x: u16, y: u16, w: u16, h: u16) -> bool {
+    col >= x && col < x.saturating_add(w) && row >= y && row < y.saturating_add(h)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_float_overlay_rect_basic() {
+        let (x, y, w, h) = float_overlay_rect(0, 1, 80, 24);
+        assert_eq!(w, 40);
+        assert_eq!(h, 12);
+        assert_eq!(x, 20);
+        assert_eq!(y, 7);
+    }
+
+    #[test]
+    fn test_float_overlay_rect_small() {
+        let (x, y, w, h) = float_overlay_rect(0, 1, 50, 15);
+        assert_eq!(w, 40);
+        assert_eq!(h, 10);
+        assert_eq!(x, 5);
+        assert_eq!(y, 3);
+    }
+
+    #[test]
+    fn test_point_in_rect() {
+        assert!(point_in_rect(21, 8, 20, 7, 40, 12));
+        assert!(point_in_rect(20, 7, 20, 7, 40, 12));
+        assert!(!point_in_rect(19, 7, 20, 7, 40, 12));
+        assert!(!point_in_rect(60, 7, 20, 7, 40, 12));
+    }
+}

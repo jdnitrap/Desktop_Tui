@@ -410,9 +410,16 @@ async fn handle_client(
                                     };
                                     let in_workspace = mouse.row > 0 && mouse.row + 1 < term_rows;
 
-                                    let ws_y = 1u16;
-                                    let ws_h = term_rows.saturating_sub(2);
-                                    let ws_w = term_cols;
+                                    let (ws_x, ws_y, ws_w, ws_h) = crate::wm::workspace_content_box(term_cols, term_rows);
+                                    let (float_x, float_y, float_w, float_h) = crate::wm::float_overlay_rect(ws_x, ws_y, ws_w, ws_h);
+
+                                    let windows = &wm_guard.workspaces[wm_guard.active_workspace];
+                                    let tiled_indices: Vec<usize> = windows.iter().enumerate()
+                                        .filter_map(|(i, w)| if !w.is_floating { Some(i) } else { None })
+                                        .collect();
+                                    let floating_indices: Vec<usize> = windows.iter().enumerate()
+                                        .filter_map(|(i, w)| if w.is_floating { Some(i) } else { None })
+                                        .collect();
 
                                     if mouse.kind == "Scroll" && in_workspace {
                                         let scroll_code = match mouse.button {
@@ -423,21 +430,38 @@ async fn handle_client(
                                                 continue;
                                             }
                                         };
-                                        let n = wm_guard.workspaces[wm_guard.active_workspace].len();
-                                        if n > 0 {
+
+                                        let in_float_overlay = crate::wm::point_in_rect(mouse.column, mouse.row, float_x, float_y, float_w, float_h);
+                                        
+                                        if in_float_overlay && !floating_indices.is_empty() {
+                                            let focused_is_floating = windows.iter().any(|w| w.focused && w.is_floating);
+                                            let target_window_idx = if focused_is_floating {
+                                                windows.iter().position(|w| w.focused).unwrap_or(0)
+                                            } else {
+                                                floating_indices.last().copied().unwrap_or(0)
+                                            };
+                                            
+                                            let local_col = mouse.column.saturating_sub(float_x) + 1;
+                                            let local_row = mouse.row.saturating_sub(float_y) + 1;
+                                            let seq = format!("\x1b[<{};{};{}M", scroll_code, local_col, local_row);
+                                            if let Some(window) = windows.get(target_window_idx) {
+                                                let _ = window.pty_pane.send_bytes(seq.as_bytes()).await;
+                                            }
+                                        } else if !tiled_indices.is_empty() {
+                                            let n = tiled_indices.len() as u16;
                                             let (_pane_idx, col, row) = match wm_guard.layout {
                                                 crate::wm::TileLayout::HSplit if n >= 2 => {
-                                                    let h = (ws_h / n as u16).max(1);
+                                                    let h = (ws_h / n).max(1);
                                                     let idx = ((mouse.row.saturating_sub(ws_y)) / h)
-                                                        .min(n as u16 - 1) as usize;
+                                                        .min(n - 1) as usize;
                                                     let pane_top = ws_y + idx as u16 * h;
                                                     let local_row =
                                                         mouse.row.saturating_sub(pane_top) + 1;
                                                     (idx, mouse.column + 1, local_row)
                                                 }
                                                 crate::wm::TileLayout::VSplit if n >= 2 => {
-                                                    let w = (ws_w / n as u16).max(1);
-                                                    let idx = (mouse.column / w).min(n as u16 - 1)
+                                                    let w = (ws_w / n).max(1);
+                                                    let idx = (mouse.column / w).min(n - 1)
                                                         as usize;
                                                     let pane_left = idx as u16 * w;
                                                     let local_col =
@@ -447,14 +471,13 @@ async fn handle_client(
                                                 crate::wm::TileLayout::Master if n >= 2 => {
                                                     let master_w = (ws_w * 3 / 5).max(2);
                                                     if mouse.column < master_w {
-                                                        let focused_idx = wm_guard.workspaces[wm_guard.active_workspace].iter().position(|w| w.focused).unwrap_or(0);
+                                                        let focused_idx = windows.iter().position(|w| w.focused).unwrap_or(0);
                                                         (focused_idx, mouse.column + 1, mouse.row)
                                                     } else {
-                                                        let _stack_w = ws_w - master_w;
-                                                        let h = (ws_h / (n - 1) as u16).max(1);
+                                                        let h = (ws_h / (n - 1)).max(1);
                                                         let stack_row = mouse.row.saturating_sub(ws_y);
-                                                        let idx_offset = (stack_row / h).min((n - 1) as u16 - 1) as usize;
-                                                        let focused_idx = wm_guard.workspaces[wm_guard.active_workspace].iter().position(|w| w.focused).unwrap_or(0);
+                                                        let idx_offset = (stack_row / h).min((n - 1) - 1) as usize;
+                                                        let focused_idx = windows.iter().position(|w| w.focused).unwrap_or(0);
                                                         let stack_idx = if idx_offset >= focused_idx { idx_offset + 1 } else { idx_offset };
                                                         let local_col = mouse.column.saturating_sub(master_w) + 1;
                                                         (stack_idx, local_col, mouse.row)
@@ -482,24 +505,39 @@ async fn handle_client(
                                         continue;
                                     }
 
-                                    let n = wm_guard.workspaces[wm_guard.active_workspace].len();
-                                    if n == 0 {
+                                    let in_float_overlay = crate::wm::point_in_rect(mouse.column, mouse.row, float_x, float_y, float_w, float_h);
+                                    
+                                    if in_float_overlay && !floating_indices.is_empty() {
+                                        if let Some(&focused_float_idx) = floating_indices.last() {
+                                            wm_guard.focus_window(focused_float_idx);
+                                        }
                                         drop(wm_guard);
                                         continue;
                                     }
 
+                                    if tiled_indices.is_empty() {
+                                        drop(wm_guard);
+                                        continue;
+                                    }
+
+                                    let n = tiled_indices.len() as u16;
+
                                     match wm_guard.layout {
                                         crate::wm::TileLayout::HSplit if n >= 2 => {
-                                            let h = (ws_h / n as u16).max(1);
-                                            let pane_idx =
+                                            let h = (ws_h / n).max(1);
+                                            let pane_slot =
                                                 ((mouse.row.saturating_sub(ws_y)) / h)
-                                                    .min(n as u16 - 1) as usize;
-                                            wm_guard.focus_window(pane_idx);
+                                                    .min(n - 1) as usize;
+                                            if let Some(&pane_idx) = tiled_indices.get(pane_slot) {
+                                                wm_guard.focus_window(pane_idx);
+                                            }
                                         }
                                         crate::wm::TileLayout::VSplit if n >= 2 => {
-                                            let w = (ws_w / n as u16).max(1);
-                                            let pane_idx = (mouse.column / w).min(n as u16 - 1) as usize;
-                                            wm_guard.focus_window(pane_idx);
+                                            let w = (ws_w / n).max(1);
+                                            let pane_slot = (mouse.column / w).min(n - 1) as usize;
+                                            if let Some(&pane_idx) = tiled_indices.get(pane_slot) {
+                                                wm_guard.focus_window(pane_idx);
+                                            }
                                         }
                                         crate::wm::TileLayout::Single if n >= 2 => {
                                             drop(wm_guard);
@@ -508,24 +546,27 @@ async fn handle_client(
                                         crate::wm::TileLayout::Master if n >= 2 => {
                                             let master_w = (ws_w * 3 / 5).max(2);
                                             if mouse.column < master_w {
-                                                if let Some(idx) = wm_guard.workspaces[wm_guard.active_workspace].iter().position(|w| w.focused) {
-                                                    wm_guard.focus_window(idx);
+                                                if let Some(&pane_idx) = tiled_indices.get(0) {
+                                                    wm_guard.focus_window(pane_idx);
                                                 }
                                             } else {
-                                                let _stack_w = ws_w - master_w;
-                                                let h = (ws_h / (n - 1) as u16).max(1);
+                                                let h = (ws_h / (n - 1)).max(1);
                                                 let stack_row = mouse.row.saturating_sub(ws_y);
-                                                let idx_offset = (stack_row / h).min((n - 1) as u16 - 1) as usize;
-                                                let focused_idx = wm_guard.workspaces[wm_guard.active_workspace].iter().position(|w| w.focused).unwrap_or(0);
-                                                let pane_idx = if idx_offset >= focused_idx { idx_offset + 1 } else { idx_offset };
-                                                wm_guard.focus_window(pane_idx.min(n - 1));
+                                                let idx_offset = (stack_row / h).min((n - 1) - 1) as usize;
+                                                let pane_slot = idx_offset + 1;
+                                                if let Some(&pane_idx) = tiled_indices.get(pane_slot) {
+                                                    wm_guard.focus_window(pane_idx);
+                                                }
                                             }
                                         }
                                         _ => {
-                                            wm_guard.focus_window(0);
+                                            if let Some(&pane_idx) = tiled_indices.get(0) {
+                                                wm_guard.focus_window(pane_idx);
+                                            }
                                         }
                                     }
                                 }
+
                                 ClientMessage::QueryPs => {
                                     let entries = make_ps_response(&wm).await;
                                     write_daemon_msg(&mut writer, &DaemonMessage::PsResponse(entries))
@@ -543,7 +584,14 @@ async fn handle_client(
                                     let mut wm_guard = wm.lock().await;
                                     wm_guard.last_size = (cols.max(2), rows.max(2));
                                     let ws = wm_guard.active_workspace;
-                                    let n = wm_guard.workspaces[ws].len().max(1) as u16;
+                                    
+                                    let (ws_x, ws_y, ws_w, ws_h) = crate::wm::workspace_content_box(cols, rows);
+                                    let (float_x, float_y, float_w, float_h) = crate::wm::float_overlay_rect(ws_x, ws_y, ws_w, ws_h);
+                                    
+                                    let tiled_count = wm_guard.workspaces[ws].iter()
+                                        .filter(|w| !w.is_floating).count() as u16;
+                                    
+                                    let n = tiled_count.max(1);
                                     let (per_cols, per_rows) = match wm_guard.layout {
                                         crate::wm::TileLayout::VSplit if n >= 2 => {
                                             ((cols / n).max(2), rows.max(2))
@@ -553,12 +601,15 @@ async fn handle_client(
                                         }
                                         _ => (cols.max(2), rows.max(2)),
                                     };
+                                    
                                     if wm_guard.layout == crate::wm::TileLayout::Master && n >= 2 {
                                         let master_cols = std::cmp::max(2, cols * 3 / 5);
                                         let stack_cols = cols - master_cols;
                                         let stack_rows = (rows / (n - 1)).max(2);
                                         for window in wm_guard.workspaces[ws].iter_mut() {
-                                            if window.focused {
+                                            if window.is_floating {
+                                                let _ = window.pty_pane.resize(float_w.max(2), float_h.max(2));
+                                            } else if window.focused {
                                                 let _ = window.pty_pane.resize(master_cols, rows.max(2));
                                             } else {
                                                 let _ = window.pty_pane.resize(stack_cols.max(2), stack_rows);
@@ -566,7 +617,11 @@ async fn handle_client(
                                         }
                                     } else {
                                         for window in wm_guard.workspaces[ws].iter_mut() {
-                                            let _ = window.pty_pane.resize(per_cols, per_rows);
+                                            if window.is_floating {
+                                                let _ = window.pty_pane.resize(float_w.max(2), float_h.max(2));
+                                            } else {
+                                                let _ = window.pty_pane.resize(per_cols, per_rows);
+                                            }
                                         }
                                     }
                                     if let Some(scratch) = wm_guard.scratch.as_mut() {
@@ -575,6 +630,7 @@ async fn handle_client(
                                     drop(wm_guard);
                                     continue;
                                 }
+
                                 ClientMessage::Paste { text } => {
                                     let mut wm_guard = wm.lock().await;
                                     let broadcast = wm_guard.broadcast;
