@@ -1,0 +1,11 @@
+# Master/Detail Layout
+#
+# This is the default tiling mode for mixed workloads.
+# - One large pane on the left (master): ideal for your primary editor or terminal
+# - Secondary panes stacked vertically on the right: quick access to build output, monitoring, etc.
+#
+# To use this layout:
+#   desktop-tui layout apply master
+# Or via keybinding: Ctrl+Space L, then type "master" and press Enter
+
+layout = "master"

@@ -9,6 +9,8 @@ pub struct SavedWindow {
     pub title: String,
     pub command: String,
     pub cwd: Option<String>,
+    #[serde(default)]
+    pub title_locked: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -67,10 +69,35 @@ mod tests {
             title: "bash".into(),
             command: "/bin/bash".into(),
             cwd: Some("/tmp".into()),
+            title_locked: false,
         };
         let json = serde_json::to_string(&window).unwrap();
         let back: SavedWindow = serde_json::from_str(&json).unwrap();
         assert_eq!(back.cwd.as_deref(), Some("/tmp"));
         assert_eq!(back.title, "bash");
+        assert_eq!(back.title_locked, false);
+    }
+
+    #[test]
+    fn saved_window_title_locked_round_trip() {
+        let window = SavedWindow {
+            title: "custom".into(),
+            command: "/bin/bash".into(),
+            cwd: None,
+            title_locked: true,
+        };
+        let json = serde_json::to_string(&window).unwrap();
+        let back: SavedWindow = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.title, "custom");
+        assert_eq!(back.title_locked, true);
+    }
+
+    #[test]
+    fn saved_window_title_locked_default() {
+        // Verify that old sessions without title_locked deserialize correctly
+        let json = r#"{"title":"bash","command":"/bin/bash","cwd":"/tmp"}"#;
+        let back: SavedWindow = serde_json::from_str(json).unwrap();
+        assert_eq!(back.title, "bash");
+        assert_eq!(back.title_locked, false); // defaults to false
     }
 }

@@ -25,6 +25,7 @@ pub struct ManagedWindow {
     pub pty_pane: PtyPane,
     pub focused: bool,
     pub attention: bool,
+    pub is_floating: bool,
 }
 
 pub struct WindowManager {
@@ -116,6 +117,7 @@ impl WindowManager {
             pty_pane,
             focused: true,
             attention: false,
+            is_floating: false,
         });
         self.update_layout();
     }
@@ -257,7 +259,15 @@ impl WindowManager {
     }
 
     fn update_layout(&mut self) {
-        let len = self.workspaces[self.active_workspace].len();
+        // Keep explicit layouts from ApplyLayout / cycle (monocle, master).
+        match self.layout {
+            TileLayout::Monocle | TileLayout::Master => return,
+            _ => {}
+        }
+        let len = self.workspaces[self.active_workspace]
+            .iter()
+            .filter(|w| !w.is_floating)
+            .count();
         match len {
             0 | 1 => self.layout = TileLayout::Single,
             2 => self.layout = TileLayout::VSplit,
@@ -324,6 +334,7 @@ impl WindowManager {
                 pty_pane: pty,
                 focused: true,
                 attention: false,
+                is_floating: false,
             });
         }
         Ok(())
@@ -358,6 +369,17 @@ impl WindowManager {
     pub fn toggle_broadcast(&mut self) -> bool {
         self.broadcast = !self.broadcast;
         self.broadcast
+    }
+
+    pub fn toggle_float(&mut self, window_id: &str) {
+        // Search in current workspace
+        if let Some(window) = self.workspaces[self.active_workspace]
+            .iter_mut()
+            .find(|w| w.id == window_id)
+        {
+            window.is_floating = !window.is_floating;
+            self.update_layout();
+        }
     }
 
     pub fn set_focused_title(&mut self, title: String) {

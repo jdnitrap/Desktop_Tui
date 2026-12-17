@@ -1,0 +1,20 @@
+# Monocle Layout (Fullscreen Focus Mode)
+#
+# Single pane fills the entire workspace; other panes are hidden.
+# Press Tab or Shift+Tab to cycle through panes while in monocle mode.
+#
+# Best for:
+# - Full-screen writing or coding without distractions
+# - Single-task focus (video calls, presentations)
+# - Temporarily hiding clutter while keeping apps alive
+#
+# To use this layout:
+#   desktop-tui layout apply monocle
+# Or via keybinding: Ctrl+Space L, then type "monocle" and press Enter
+# Or quick toggle: Ctrl+Space m
+#
+# In monocle mode:
+# - Tab / Shift+Tab = cycle to next/previous pane
+# - Switch workspace with Ctrl+1–4 to exit monocle (or switch back to previous layout)
+
+layout = "monocle"

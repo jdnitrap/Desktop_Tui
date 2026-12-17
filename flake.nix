@@ -132,6 +132,9 @@
             openssl
           ];
           RUST_BACKTRACE = "1";
+          shellHook = ''
+            export NIX_LDFLAGS=""
+          '';
         };
 
         packages.default = pkgs.rustPlatform.buildRustPackage rec {
@@ -158,6 +161,31 @@
         };
 
         packages.desktop-tui = self.packages.${system}.default;
+
+        packages.desktop-tui-gpm = pkgs.rustPlatform.buildRustPackage rec {
+          pname = "desktop-tui-gpm";
+          version = "0.1.0";
+          src = self;
+          cargoLock.lockFile = ./Cargo.lock;
+
+          nativeBuildInputs = with pkgs; [
+            pkg-config
+          ];
+
+          buildInputs = with pkgs; [
+            openssl
+          ];
+
+          cargoBuildFlags = [ "--features" "gpm" ];
+
+          meta = {
+            description = "Full TTY desktop shell for NixOS with tiling windows, launcher, system integration, and optional GPM mouse support";
+            homepage = "https://github.com/nixos/desktop-tui";
+            license = pkgs.lib.licenses.mit;
+            maintainers = [ ];
+            platforms = pkgs.lib.platforms.linux;
+          };
+        };
       }
     ) // {
       nixosModules.default = desktopTuiModule;

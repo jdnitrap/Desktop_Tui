@@ -1,10 +1,12 @@
 mod app;
+mod apps;
 mod client;
 mod clipboard_history;
 mod copy_mode;
 mod config;
 mod daemon;
 mod ipc;
+mod layouts;
 mod pty;
 mod session;
 mod sys;
@@ -13,6 +15,7 @@ mod ui;
 mod wm;
 mod terminal;
 mod alacritty_vt;
+mod input;
 
 use anyhow::Result;
 use std::env;
@@ -74,6 +77,25 @@ async fn main() -> Result<()> {
         Some("broadcast") => {
             broadcast_command().await?;
         }
+        Some("layout") => {
+            if args.len() < 3 {
+                eprintln!("usage: desktop-tui layout apply <name>");
+                std::process::exit(2);
+            }
+            match args[2].as_str() {
+                "apply" => {
+                    if args.len() < 4 {
+                        eprintln!("usage: desktop-tui layout apply <name>");
+                        std::process::exit(2);
+                    }
+                    layout_apply_command(args[3].clone()).await?;
+                }
+                _ => {
+                    eprintln!("Unknown layout subcommand: {}", args[2]);
+                    std::process::exit(2);
+                }
+            }
+        }
         _ => {
             ensure_daemon_process().await?;
             let mut client = client::Client::new().await?;
@@ -109,6 +131,9 @@ async fn ensure_daemon_process() -> Result<()> {
 }
 
 async fn daemon_command() -> Result<()> {
+    #[cfg(feature = "gpm")]
+    let _gpm = input::GpmDetector::new()?;
+
     let daemon = daemon::Daemon::new().await?;
     daemon.run().await?;
     Ok(())
@@ -523,6 +548,60 @@ async fn broadcast_command() -> Result<()> {
         }
         Ok(_) => {
             println!("BROADCAST_OK");
+        }
+        Err(e) => {
+            eprintln!("Read error: {}", e);
+            std::process::exit(1);
+        }
+    }
+
+    Ok(())
+}
+
+async fn layout_apply_command(name: String) -> Result<()> {
+    let socket_path = daemon::socket_path()?;
+
+    if !socket_path.exists() {
+        eprintln!("Daemon not running");
+        std::process::exit(1);
+    }
+
+    let socket = match UnixStream::connect(&socket_path).await {
+        Ok(s) => s,
+        Err(_) => {
+            eprintln!("Could not connect to daemon");
+            std::process::exit(1);
+        }
+    };
+
+    let (reader, mut writer) = socket.into_split();
+    let mut reader = BufReader::new(reader);
+
+    // Drain Attached
+    let mut line = String::new();
+    reader.read_line(&mut line).await?;
+
+    let msg = ipc::ClientMessage::ApplyLayout {
+        name: name.clone(),
+        workspace: None,
+    };
+    let mut json = serde_json::to_string(&msg)?;
+    json.push('\n');
+    writer.write_all(json.as_bytes()).await?;
+    writer.flush().await?;
+
+    line.clear();
+    match reader.read_line(&mut line).await {
+        Ok(0) => {
+            eprintln!("Daemon connection closed");
+            std::process::exit(1);
+        }
+        Ok(_) => {
+            if let Ok(ipc::DaemonMessage::Error(e)) = serde_json::from_str::<ipc::DaemonMessage>(&line) {
+                eprintln!("Layout apply failed: {}", e);
+                std::process::exit(1);
+            }
+            println!("Applied layout: {}", name);
         }
         Err(e) => {
             eprintln!("Read error: {}", e);

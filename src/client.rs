@@ -46,6 +46,9 @@ pub struct Client {
     copy_searching: bool,
     copy_search: String,
     rename_input: String,
+    layout_input: String,
+    hints_enabled: bool,
+    hints_position: String,
 }
 
 fn has_graphical_display() -> bool {
@@ -137,6 +140,15 @@ impl Client {
                                         *sb = Some(lines);
                                     }
                                 }
+                                DaemonMessage::Error(text) => {
+                                    if let Ok(mut n) = notification_clone.lock() {
+                                        *n = Some(crate::ui::Notification::new(text.clone()));
+                                    }
+                                    if let Ok(mut log) = notification_log_clone.lock() {
+                                        log.insert(0, text);
+                                        log.truncate(30);
+                                    }
+                                }
                                 _ => {}
                             }
                         }
@@ -198,6 +210,8 @@ impl Client {
             let _ = tx.send(json.into_bytes());
         }
 
+        let config = crate::config::Config::load().unwrap_or_default();
+        
         Ok(Client {
             tx,
             writer,
@@ -224,6 +238,9 @@ impl Client {
             copy_searching: false,
             copy_search: String::new(),
             rename_input: String::new(),
+            layout_input: String::new(),
+            hints_enabled: config.hints,
+            hints_position: config.hints_position,
         })
     }
 
@@ -342,8 +359,29 @@ impl Client {
             AppMode::Switcher => self.handle_switcher_key(key).await?,
             AppMode::SystemInfo => {
                 use crossterm::event::KeyCode;
-                if key.code == KeyCode::Esc {
-                    self.mode = AppMode::Normal;
+                match key.code {
+                    KeyCode::Esc => {
+                        self.mode = AppMode::Normal;
+                    }
+                    KeyCode::Char('c') => {
+                        // Copy rebuild command to clipboard via OSC 52
+                        let rebuild_cmd = crate::sys::get_rebuild_command();
+                        let osc52_seq = crate::sys::generate_osc52_copy_sequence(&rebuild_cmd);
+
+                        // Send OSC 52 sequence to stdout so it gets captured by the terminal
+                        use std::io::Write;
+                        let _ = std::io::stdout().write_all(osc52_seq.as_bytes());
+                        let _ = std::io::stdout().flush();
+
+                        // Show notification
+                        if let Ok(mut n) = self.notification.lock() {
+                            *n = Some(crate::ui::Notification::new(format!("Copied to clipboard: {}", rebuild_cmd)));
+                        }
+                        if let Ok(mut log) = self.notification_log.lock() {
+                            log.push(format!("Copied rebuild command: {}", rebuild_cmd));
+                        }
+                    }
+                    _ => {}
                 }
             }
             AppMode::Tray => {
@@ -390,6 +428,7 @@ impl Client {
             }
             AppMode::CopyMode => self.handle_copy_mode_key(key).await?,
             AppMode::Rename => self.handle_rename_key(key).await?,
+            AppMode::LayoutSelection => self.handle_layout_selection_key(key).await?,
             AppMode::Normal => {
                 if key.code == KeyCode::Tab && key.modifiers.contains(crossterm::event::KeyModifiers::ALT) {
                     self.mode = AppMode::Switcher;
@@ -725,6 +764,60 @@ impl Client {
                 self.mode = AppMode::Rename;
                 self.prefix_active = false;
             }
+            KeyCode::Char('f') => {
+                let state = self.state.lock().unwrap();
+                let focused_id = if let Some(scratch) = state.scratch.as_ref() {
+                    if scratch.focused {
+                        Some(scratch.id.clone())
+                    } else {
+                        state
+                            .workspaces
+                            .get(state.active_workspace)
+                            .and_then(|ws| {
+                                ws.windows
+                                    .iter()
+                                    .find(|w| w.focused)
+                                    .map(|w| w.id.clone())
+                            })
+                    }
+                } else {
+                    state
+                        .workspaces
+                        .get(state.active_workspace)
+                        .and_then(|ws| {
+                            ws.windows
+                                .iter()
+                                .find(|w| w.focused)
+                                .map(|w| w.id.clone())
+                        })
+                };
+                drop(state);
+
+                if let Some(window_id) = focused_id {
+                    let msg = ClientMessage::ToggleFloat { window_id };
+                    let mut json = serde_json::to_string(&msg)?;
+                    json.push('\n');
+                    self.tx.send(json.into_bytes())?;
+                }
+                self.prefix_active = false;
+                self.mode = AppMode::Normal;
+            }
+            KeyCode::Char('L') => {
+                self.layout_input.clear();
+                self.mode = AppMode::LayoutSelection;
+                self.prefix_active = false;
+            }
+            KeyCode::Char('h') => {
+                self.hints_enabled = !self.hints_enabled;
+                // Save to config
+                let config = crate::config::Config {
+                    hints: self.hints_enabled,
+                    ..crate::config::Config::load().unwrap_or_default()
+                };
+                let _ = config.save();
+                self.prefix_active = false;
+                self.mode = AppMode::Normal;
+            }
             KeyCode::Char('?') => {
                 // Stay in prefix mode so the cheatsheet overlay remains visible.
             }
@@ -995,6 +1088,39 @@ impl Client {
         Ok(())
     }
 
+    async fn handle_layout_selection_key(&mut self, key: crossterm::event::KeyEvent) -> Result<()> {
+        use crossterm::event::KeyCode;
+
+        match key.code {
+            KeyCode::Esc => {
+                self.mode = AppMode::Normal;
+                self.layout_input.clear();
+            }
+            KeyCode::Enter => {
+                if !self.layout_input.is_empty() {
+                    let msg = ClientMessage::ApplyLayout {
+                        name: self.layout_input.clone(),
+                        workspace: None,
+                    };
+                    let mut json = serde_json::to_string(&msg)?;
+                    json.push('\n');
+                    self.tx.send(json.into_bytes())?;
+                }
+                self.mode = AppMode::Normal;
+                self.layout_input.clear();
+            }
+            KeyCode::Backspace => {
+                self.layout_input.pop();
+            }
+            KeyCode::Char(c) => {
+                self.layout_input.push(c);
+            }
+            _ => {}
+        }
+
+        Ok(())
+    }
+
     async fn handle_switcher_key(&mut self, key: crossterm::event::KeyEvent) -> Result<()> {
         use crossterm::event::KeyCode;
 
@@ -1122,6 +1248,8 @@ impl Client {
     fn reload_config(&mut self) -> Result<()> {
         let config = crate::config::Config::load().unwrap_or_default();
         self.all_apps = crate::config::Config::discover_apps().unwrap_or_default();
+        self.hints_enabled = config.hints;
+        self.hints_position = config.hints_position.clone();
         
         // If launcher is open, refresh matches
         if self.mode == crate::ui::AppMode::Launcher {
@@ -1500,6 +1628,7 @@ impl Client {
             || self.mode == AppMode::ClipboardHistory
             || self.mode == AppMode::CopyMode
             || self.mode == AppMode::Rename
+            || self.mode == AppMode::LayoutSelection
         {
             return Ok(());
         }
@@ -1597,22 +1726,49 @@ impl Client {
         let session_name = crate::daemon::get_session_name();
         ui::draw_status_bar(f, status_bar_area, status_mode, theme, state.broadcast, &session_name);
 
-        let workspace_height = size.height.saturating_sub(2);
+        // Determine hints and workspace positioning
+        let hints_height = if self.hints_enabled { 1 } else { 0 };
+        let min_height_needed = 2 + hints_height; // status + dock + hints (optional)
+        
+        if size.height < min_height_needed + 1 {
+            // Not enough room for workspace
+            return;
+        }
+
+        let (workspace_y, workspace_height) = if self.hints_position == "top" && self.hints_enabled {
+            // Hints at top after status bar
+            let hints_area = Rect {
+                x: 0,
+                y: 1,
+                width: size.width,
+                height: 1,
+            };
+            ui::draw_hints(f, hints_area, status_mode, theme, true);
+            (2, size.height.saturating_sub(3))
+        } else {
+            (1, size.height.saturating_sub(2 + hints_height))
+        };
+
         let workspace_area = Rect {
             x: 0,
-            y: 1,
+            y: workspace_y,
             width: size.width,
             height: workspace_height,
         };
 
         if let Some(workspace) = state.workspaces.get(state.active_workspace) {
             let layout = state.layout.as_str();
-            let n = workspace.windows.len();
+
+            // Separate tiled and floating windows
+            let tiled_windows: Vec<_> = workspace.windows.iter().filter(|w| !w.is_floating).collect();
+            let floating_windows: Vec<_> = workspace.windows.iter().filter(|w| w.is_floating).collect();
+
+            let n = tiled_windows.len();
             if n == 0 {
-                // No windows, draw nothing
+                // No tiled windows, draw nothing
             } else if layout == "hsplit" && n >= 2 {
                 // Stack panes vertically with equal height
-                for (idx, window) in workspace.windows.iter().enumerate() {
+                for (idx, window) in tiled_windows.iter().enumerate() {
                     let h = workspace_area.height / n as u16;
                     let y = workspace_area.y + idx as u16 * h;
                     let height = if idx + 1 == n {
@@ -1630,7 +1786,7 @@ impl Client {
                 }
             } else if layout == "vsplit" && n >= 2 {
                 // Equal width columns (remainder on last)
-                for (idx, window) in workspace.windows.iter().enumerate() {
+                for (idx, window) in tiled_windows.iter().enumerate() {
                     let w = workspace_area.width / n as u16;
                     let x = workspace_area.x + idx as u16 * w;
                     let width = if idx + 1 == n {
@@ -1650,10 +1806,10 @@ impl Client {
                 // Master layout: focused window on left (60%), others stacked on right
                 let master_width = workspace_area.width * 3 / 5;
                 let stack_width = workspace_area.width - master_width;
-                let focused_idx = workspace.windows.iter().position(|w| w.focused).unwrap_or(0);
-                
+                let focused_idx = tiled_windows.iter().position(|w| w.focused).unwrap_or(0);
+
                 // Draw focused window on left
-                let focused_window = &workspace.windows[focused_idx];
+                let focused_window = tiled_windows[focused_idx];
                 let pane_area = Rect {
                     x: workspace_area.x,
                     y: workspace_area.y,
@@ -1661,13 +1817,13 @@ impl Client {
                     height: workspace_area.height,
                 };
                 self.draw_pane_snapshot(f, pane_area, focused_window, theme);
-                
+
                 // Draw stacked windows on right
                 let stack_count = n - 1;
                 if stack_count > 0 {
                     let stack_height = workspace_area.height / stack_count as u16;
                     let mut stack_idx = 0;
-                    for (idx, window) in workspace.windows.iter().enumerate() {
+                    for (idx, window) in tiled_windows.iter().enumerate() {
                         if idx != focused_idx {
                             let y = workspace_area.y + stack_idx as u16 * stack_height;
                             let height = if stack_idx + 1 == stack_count {
@@ -1688,20 +1844,43 @@ impl Client {
                 }
             } else if layout == "monocle" || layout == "single" || n < 2 {
                 // Monocle/Single layout or n < 2: draw only focused window in full area
-                let window = workspace
-                    .windows
+                let window = tiled_windows
                     .iter()
                     .find(|w| w.focused)
-                    .unwrap_or(&workspace.windows[0]);
-                self.draw_pane_snapshot(f, workspace_area, window, theme);
+                    .or_else(|| tiled_windows.first())
+                    .copied();
+                if let Some(w) = window {
+                    self.draw_pane_snapshot(f, workspace_area, w, theme);
+                }
             } else {
                 // Fallback: draw only focused window in full area
-                let window = workspace
-                    .windows
+                let window = tiled_windows
                     .iter()
                     .find(|w| w.focused)
-                    .unwrap_or(&workspace.windows[0]);
-                self.draw_pane_snapshot(f, workspace_area, window, theme);
+                    .or_else(|| tiled_windows.first())
+                    .copied();
+                if let Some(w) = window {
+                    self.draw_pane_snapshot(f, workspace_area, w, theme);
+                }
+            }
+
+            // Draw floating windows on top of tiled windows
+            for window in floating_windows {
+                let float_width = (workspace_area.width as f32 * 0.5).max(40.0).min(workspace_area.width as f32) as u16;
+                let float_height = (workspace_area.height as f32 * 0.5).max(10.0).min(workspace_area.height as f32) as u16;
+                let float_x = workspace_area.x + (workspace_area.width.saturating_sub(float_width)) / 2;
+                let float_y = workspace_area.y + (workspace_area.height.saturating_sub(float_height)) / 2;
+
+                let float_area = Rect {
+                    x: float_x,
+                    y: float_y,
+                    width: float_width,
+                    height: float_height,
+                };
+
+                // Clear behind the float so tiles do not bleed through.
+                f.render_widget(ratatui::widgets::Clear, float_area);
+                self.draw_pane_snapshot(f, float_area, window, theme);
             }
         }
 
@@ -1719,7 +1898,7 @@ impl Client {
 
         let dock_area = Rect {
             x: 0,
-            y: 1 + workspace_height,
+            y: workspace_y + workspace_height,
             width: size.width,
             height: 1,
         };
@@ -1743,6 +1922,17 @@ impl Client {
             &workspace_attention,
             theme,
         );
+
+        // Draw hints at bottom if enabled and position is "bottom"
+        if self.hints_enabled && self.hints_position == "bottom" && size.height > dock_area.y + 1 {
+            let hints_area = Rect {
+                x: 0,
+                y: dock_area.y + 1,
+                width: size.width,
+                height: 1,
+            };
+            ui::draw_hints(f, hints_area, status_mode, theme, true);
+        }
 
         if self.prefix_active {
             ui::draw_prefix_hint(f, size, theme);
@@ -1838,6 +2028,9 @@ impl Client {
             }
             AppMode::Rename => {
                 ui::draw_rename_prompt(f, size, &self.rename_input, theme);
+            }
+            AppMode::LayoutSelection => {
+                ui::draw_layout_selection_prompt(f, size, &self.layout_input, theme);
             }
             AppMode::Normal | AppMode::Prefix => {}
         }

@@ -16,6 +16,7 @@ pub enum AppMode {
     CopyMode,
     NotificationCenter,
     Rename,
+    LayoutSelection,
 }
 
 #[derive(Debug, Clone)]
@@ -126,13 +127,14 @@ pub fn draw_status_bar(f: &mut Frame, area: Rect, mode: AppMode, theme: ThemeMod
         AppMode::Prefix => " | PREFIX",
         AppMode::Launcher => " | LAUNCH",
         AppMode::Switcher => " | OVERVIEW",
-        AppMode::SystemInfo => " | INFO",
+        AppMode::SystemInfo => " | INFO (c=copy rebuild)",
         AppMode::Tray => " | TRAY",
         AppMode::ClipboardHistory => " | CLIP",
         AppMode::CopyMode => " | COPY",
         AppMode::NotificationCenter => " | NOTIFY",
         AppMode::ConfirmExit => " | EXIT",
         AppMode::Rename => " | RENAME",
+        AppMode::LayoutSelection => " | LAYOUT",
     };
     if !mode_hint.is_empty() {
         status_text.push_str(mode_hint);
@@ -161,8 +163,8 @@ pub fn draw_status_bar(f: &mut Frame, area: Rect, mode: AppMode, theme: ThemeMod
 }
 
 pub fn system_info_panel_rect(full: Rect) -> Rect {
-    let width = 50u16.min(full.width.saturating_sub(4)).max(20);
-    let height = 12u16.min(full.height.saturating_sub(4)).max(7);
+    let width = 65u16.min(full.width.saturating_sub(4)).max(20);
+    let height = 20u16.min(full.height.saturating_sub(4)).max(10);
     let x = full.x + (full.width.saturating_sub(width)) / 2;
     let y = full.y + (full.height.saturating_sub(height)) / 2;
     Rect { x, y, width, height }
@@ -210,7 +212,7 @@ pub fn draw_system_info(f: &mut Frame, full: Rect, theme: ThemeMode) {
     }
 
     lines.push(Line::raw("").style(Theme::style_text(theme)));
-    
+
     // Show failed units
     let failed_units = crate::sys::list_failed_user_units();
     if failed_units.is_empty() {
@@ -223,7 +225,14 @@ pub fn draw_system_info(f: &mut Frame, full: Rect, theme: ThemeMode) {
     }
 
     lines.push(Line::raw("").style(Theme::style_text(theme)));
-    lines.push(Line::raw("Esc / click outside to close").style(Theme::style_accent(theme)));
+
+    // Show rebuild guidance
+    let rebuild_cmd = crate::sys::get_rebuild_command();
+    lines.push(Line::raw("Rebuild NixOS:").style(Theme::style_text(theme)));
+    lines.push(Line::raw(format!("  {}", rebuild_cmd)).style(Theme::style_accent(theme)));
+
+    lines.push(Line::raw("").style(Theme::style_text(theme)));
+    lines.push(Line::raw("Esc / click outside to close | c = copy cmd").style(Theme::style_accent(theme)));
 
     let paragraph = Paragraph::new(lines)
         .style(Theme::style_text(theme))
@@ -670,6 +679,82 @@ pub fn draw_rename_prompt(f: &mut Frame, area: Rect, input: &str, theme: ThemeMo
     f.render_widget(help_para, help_area);
 }
 
+pub fn draw_layout_selection_prompt(f: &mut Frame, area: Rect, input: &str, theme: ThemeMode) {
+    let dialog_width = 60_u16.min(area.width.saturating_sub(4)).max(40);
+    let dialog_height = 10_u16;
+    let dialog_x = (area.width.saturating_sub(dialog_width)) / 2;
+    let dialog_y = (area.height.saturating_sub(dialog_height)) / 2;
+
+    let dialog_area = Rect {
+        x: dialog_x,
+        y: dialog_y,
+        width: dialog_width,
+        height: dialog_height,
+    };
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" ◇ Apply Layout ")
+        .border_style(Theme::style_accent(theme))
+        .style(Theme::style_panel(theme));
+
+    f.render_widget(Clear, dialog_area);
+    f.render_widget(block.clone(), dialog_area);
+
+    let inner = block.inner(dialog_area);
+
+    if inner.height < 3 {
+        return;
+    }
+
+    let input_area = Rect {
+        x: inner.x,
+        y: inner.y,
+        width: inner.width,
+        height: 1,
+    };
+
+    let layouts_area = Rect {
+        x: inner.x,
+        y: inner.y + 2,
+        width: inner.width,
+        height: inner.height.saturating_sub(3),
+    };
+
+    let display_input = if input.len() > (input_area.width as usize).saturating_sub(3) {
+        let take = (input_area.width as usize).saturating_sub(4);
+        format!("…{}", input.chars().skip(input.len().saturating_sub(take)).collect::<String>())
+    } else {
+        input.to_string()
+    };
+
+    let input_text = format!("{}_", display_input);
+    let input_para = Paragraph::new(input_text)
+        .style(Theme::style_button_active(theme));
+    f.render_widget(input_para, input_area);
+
+    let layouts = vec!["single", "vsplit", "hsplit", "monocle", "master"];
+    let layout_lines: Vec<Line> = layouts
+        .iter()
+        .map(|layout| Line::raw(format!("  • {}", layout)).style(Theme::style_text(theme)))
+        .collect();
+    let layouts_para = Paragraph::new(layout_lines);
+    f.render_widget(layouts_para, layouts_area);
+
+    let help_lines = vec![
+        Line::raw("Enter — confirm · Esc — cancel").style(Theme::style_accent(theme)),
+    ];
+    let help_area = Rect {
+        x: inner.x,
+        y: inner.y + inner.height.saturating_sub(1),
+        width: inner.width,
+        height: 1,
+    };
+    let help_para = Paragraph::new(help_lines)
+        .style(Theme::style_text(theme));
+    f.render_widget(help_para, help_area);
+}
+
 /// Draw copy-mode overlay over the workspace content area (below status, above dock).
 pub fn draw_copy_mode(
     f: &mut Frame,
@@ -1018,4 +1103,34 @@ pub fn draw_notification_center(
         };
         f.render_widget(footer_para, footer_area);
     }
+}
+
+pub fn get_hints_for_mode(mode: AppMode) -> &'static str {
+    match mode {
+        AppMode::Normal => "Ctrl+Space = menu | Ctrl+N = new | Ctrl+C = quit | prefix = p",
+        AppMode::Launcher => "type to search | ↑↓ = select | Enter = launch | Esc = close",
+        AppMode::ConfirmExit => "Enter = exit | Esc = cancel",
+        AppMode::Prefix => "c = shell | x = kill | 1-4 = workspace | space/ = menu | [ = copy | f = float | L = layout | h = hints",
+        AppMode::Switcher => "type to search | ↑↓ = select | Enter = switch | Esc = close",
+        AppMode::SystemInfo => "Esc = close",
+        AppMode::Tray => "Esc = close",
+        AppMode::ClipboardHistory => "↑↓ = select | Enter = paste | Esc = close",
+        AppMode::CopyMode => "j/k = scroll | /n = search | y = yank | q = quit",
+        AppMode::NotificationCenter => "Esc = close",
+        AppMode::Rename => "Enter = save | Esc = cancel",
+        AppMode::LayoutSelection => "type name | Enter = apply | Esc = cancel",
+    }
+}
+
+pub fn draw_hints(f: &mut Frame, area: Rect, mode: AppMode, theme: ThemeMode, hints_enabled: bool) {
+    if !hints_enabled {
+        return;
+    }
+
+    let hints = get_hints_for_mode(mode);
+    let hint_para = Paragraph::new(hints)
+        .style(Theme::style_accent(theme))
+        .alignment(Alignment::Left);
+
+    f.render_widget(hint_para, area);
 }

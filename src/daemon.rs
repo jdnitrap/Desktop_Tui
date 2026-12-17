@@ -53,9 +53,17 @@ impl Daemon {
                     let args = vec!["-c".to_string(), cmd.clone()];
                     let cwd_path = window.cwd.as_ref().map(std::path::Path::new);
                     let cwd = cwd_path.filter(|p| p.is_dir());
-                    let _ = wm
+                    if wm
                         .spawn_window_command_in(&window.title, &shell, &args, cwd)
-                        .await;
+                        .await
+                        .is_ok()
+                    {
+                        if window.title_locked {
+                            if let Some(w) = wm.workspaces[ws_idx].last_mut() {
+                                w.title_locked = true;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -661,6 +669,49 @@ async fn handle_client(
                                         .await?;
                                     continue;
                                 }
+                                ClientMessage::ApplyLayout { name, workspace } => {
+                                    match crate::layouts::LayoutConfig::load(&name) {
+                                        Ok(layout_config) => {
+                                            let mut wm_guard = wm.lock().await;
+                                            let target_ws = workspace
+                                                .map(|ws| ws as usize)
+                                                .or(layout_config.workspace.map(|ws| ws as usize))
+                                                .unwrap_or(wm_guard.active_workspace);
+
+                                            if target_ws < wm_guard.workspaces.len() {
+                                                match crate::layouts::layout_name_to_enum(&layout_config.layout) {
+                                                    Ok(layout) => {
+                                                        wm_guard.layout = layout;
+                                                    }
+                                                    Err(e) => {
+                                                        drop(wm_guard);
+                                                        write_daemon_msg(&mut writer, &DaemonMessage::Error(e.to_string()))
+                                                            .await?;
+                                                        continue;
+                                                    }
+                                                }
+                                            } else {
+                                                drop(wm_guard);
+                                                write_daemon_msg(&mut writer, &DaemonMessage::Error(
+                                                    format!("Workspace {} out of range", target_ws)
+                                                ))
+                                                    .await?;
+                                                continue;
+                                            }
+                                            drop(wm_guard);
+                                        }
+                                        Err(e) => {
+                                            write_daemon_msg(&mut writer, &DaemonMessage::Error(e.to_string()))
+                                                .await?;
+                                            continue;
+                                        }
+                                    }
+                                }
+                                ClientMessage::ToggleFloat { window_id } => {
+                                    let mut wm_guard = wm.lock().await;
+                                    wm_guard.toggle_float(&window_id);
+                                    drop(wm_guard);
+                                }
                             }
 
                             let state = make_daemon_state(&wm, &theme).await;
@@ -734,6 +785,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                             attention: w.attention,
                             screen_buffer: None,
                             grid: w.pty_pane.get_grid(),
+                            is_floating: w.is_floating,
                         }
                     } else {
                         WindowSnapshot {
@@ -743,6 +795,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                             attention: w.attention,
                             screen_buffer: w.pty_pane.get_screen_buffer(),
                             grid: None,
+                            is_floating: w.is_floating,
                         }
                     }
                 })
@@ -774,6 +827,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                 attention: s.attention,
                 screen_buffer: None,
                 grid: s.pty_pane.get_grid(),
+                is_floating: s.is_floating,
             }
         } else {
             WindowSnapshot {
@@ -783,6 +837,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                 attention: s.attention,
                 screen_buffer: s.pty_pane.get_screen_buffer(),
                 grid: None,
+                is_floating: s.is_floating,
             }
         }
     });
@@ -913,6 +968,7 @@ async fn save_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                     title: w.title.clone(),
                     command: w.command.clone(),
                     cwd: w.pty_pane.current_cwd(),
+                    title_locked: w.title_locked,
                 })
                 .collect(),
         })

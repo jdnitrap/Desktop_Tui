@@ -379,6 +379,33 @@ pub fn bluetooth_status() -> Option<(bool, /*connected*/ bool)> {
     None
 }
 
+/// Get the preferred NixOS rebuild command for the current system.
+/// Prefers `nh` if available, falls back to `nixos-rebuild`.
+pub fn get_rebuild_command() -> String {
+    // Check if `nh` is available in PATH
+    let path_env = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_string());
+    for path_dir in path_env.split(':') {
+        let nh_path = Path::new(path_dir).join("nh");
+        if nh_path.exists() {
+            return "nh os switch --ask".to_string();
+        }
+    }
+
+    // Fall back to nixos-rebuild
+    "nixos-rebuild switch --ask".to_string()
+}
+
+/// Generate an OSC 52 escape sequence to copy text to clipboard.
+/// Format: OSC 52 ; c ; base64(text) BEL
+/// OSC = \x1b]
+/// BEL = \x07
+pub fn generate_osc52_copy_sequence(text: &str) -> String {
+    use base64::Engine;
+    let engine = base64::engine::general_purpose::STANDARD;
+    let encoded = engine.encode(text);
+    format!("\x1b]52;c;{}\x07", encoded)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -518,5 +545,50 @@ mod tests {
                 assert!(g > 0);
             }
         }
+    }
+
+    #[test]
+    fn get_rebuild_command_returns_string() {
+        let cmd = get_rebuild_command();
+        assert!(!cmd.is_empty());
+        assert!(cmd.contains("switch") && cmd.contains("--ask"));
+    }
+
+    #[test]
+    fn generate_osc52_copy_sequence_formats_correctly() {
+        let cmd = "test command";
+        let seq = generate_osc52_copy_sequence(cmd);
+
+        // Should start with OSC and end with BEL
+        assert!(seq.starts_with("\x1b]52;c;"));
+        assert!(seq.ends_with("\x07"));
+
+        // Should contain base64 encoded text
+        assert!(seq.contains("dGVzdCBjb21tYW5k")); // base64 of "test command"
+    }
+
+    #[test]
+    fn generate_osc52_copy_sequence_empty_string() {
+        let seq = generate_osc52_copy_sequence("");
+
+        // Should format correctly even for empty string
+        assert!(seq.starts_with("\x1b]52;c;"));
+        assert!(seq.ends_with("\x07"));
+    }
+
+    #[test]
+    fn generate_osc52_copy_sequence_rebuild_command() {
+        let cmd = "nh os switch --ask";
+        let seq = generate_osc52_copy_sequence(cmd);
+
+        // Should contain properly formatted escape sequence
+        assert!(seq.starts_with("\x1b]52;c;"));
+        assert!(seq.ends_with("\x07"));
+
+        // Verify it contains the base64 of the rebuild command
+        use base64::Engine;
+        let engine = base64::engine::general_purpose::STANDARD;
+        let expected = engine.encode(cmd);
+        assert!(seq.contains(&expected));
     }
 }

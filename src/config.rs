@@ -58,6 +58,18 @@ pub struct Config {
     pub apps: Vec<App>,
     #[serde(default)]
     pub rules: Vec<WindowRule>,
+    #[serde(default = "default_hints")]
+    pub hints: bool,
+    #[serde(default = "default_hints_position")]
+    pub hints_position: String,
+}
+
+fn default_hints() -> bool {
+    true
+}
+
+fn default_hints_position() -> String {
+    "bottom".to_string()
 }
 
 impl Default for Config {
@@ -67,11 +79,13 @@ impl Default for Config {
             active_workspace: 0,
             apps: Vec::new(),
             rules: Vec::new(),
+            hints: true,
+            hints_position: "bottom".to_string(),
         }
     }
 }
 
-fn merge_apps(apps_d: Vec<App>, config_apps: Vec<App>, path_apps: Vec<App>) -> Vec<App> {
+fn merge_apps(apps_d: Vec<App>, config_apps: Vec<App>, path_apps: Vec<App>, desktop_apps: Vec<App>) -> Vec<App> {
     let mut result = Vec::new();
     let mut seen = HashMap::new();
 
@@ -94,6 +108,13 @@ fn merge_apps(apps_d: Vec<App>, config_apps: Vec<App>, path_apps: Vec<App>) -> V
     }
 
     for app in path_apps {
+        if !seen.contains_key(&app.name) {
+            seen.insert(app.name.clone(), true);
+            result.push(app);
+        }
+    }
+
+    for app in desktop_apps {
         if !seen.contains_key(&app.name) {
             seen.insert(app.name.clone(), true);
             result.push(app);
@@ -218,7 +239,10 @@ impl Config {
             }
         }
 
-        let merged = merge_apps(apps_d, config.apps, path_apps);
+        // Discover .desktop file apps
+        let desktop_apps = crate::apps::discover_desktop_apps().unwrap_or_default();
+
+        let merged = merge_apps(apps_d, config.apps, path_apps, desktop_apps);
         Ok(merged)
     }
 }
@@ -264,7 +288,7 @@ mod tests {
             source: "path".to_string(),
         };
 
-        let result = merge_apps(vec![], vec![config_app], vec![path_hello, path_world]);
+        let result = merge_apps(vec![], vec![config_app], vec![path_hello, path_world], vec![]);
 
         assert_eq!(result.len(), 2);
         assert_eq!(result[0].name, "hello");
@@ -291,7 +315,7 @@ mod tests {
             source: String::new(),
         };
 
-        let result = merge_apps(vec![], vec![empty_app, valid_app], vec![]);
+        let result = merge_apps(vec![], vec![empty_app, valid_app], vec![], vec![]);
 
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].name, "valid");
@@ -391,5 +415,58 @@ mod tests {
         let matched = match_rule(&rules, "bash", "bash");
         assert!(matched.is_some());
         assert_eq!(matched.unwrap().workspace, Some(1));
+    }
+
+    #[test]
+    fn test_merge_apps_dedup_desktop() {
+        let config_app = App {
+            name: "myapp".to_string(),
+            command: "myapp".to_string(),
+            args: vec![],
+            kind: AppKind::Pty,
+            source: "config".to_string(),
+        };
+
+        let desktop_app = App {
+            name: "myapp".to_string(),
+            command: "myapp-gui".to_string(),
+            args: vec![],
+            kind: AppKind::Gui,
+            source: "desktop".to_string(),
+        };
+
+        let result = merge_apps(vec![], vec![config_app], vec![], vec![desktop_app]);
+
+        // Should prefer config over desktop
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].name, "myapp");
+        assert_eq!(result[0].source, "config");
+        assert_eq!(result[0].kind, AppKind::Pty);
+    }
+
+    #[test]
+    fn test_merge_apps_desktop_adds_unique() {
+        let path_app = App {
+            name: "pathapp".to_string(),
+            command: "pathapp".to_string(),
+            args: vec![],
+            kind: AppKind::Pty,
+            source: "path".to_string(),
+        };
+
+        let desktop_app = App {
+            name: "desktopapp".to_string(),
+            command: "desktopapp".to_string(),
+            args: vec![],
+            kind: AppKind::Gui,
+            source: "desktop".to_string(),
+        };
+
+        let result = merge_apps(vec![], vec![], vec![path_app], vec![desktop_app]);
+
+        // Both should be included since they have different names
+        assert_eq!(result.len(), 2);
+        assert!(result.iter().any(|a| a.name == "pathapp"));
+        assert!(result.iter().any(|a| a.name == "desktopapp"));
     }
 }

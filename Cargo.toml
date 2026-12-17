@@ -22,6 +22,10 @@ uuid = { version = "1.0", features = ["v4"] }
 base64 = "0.22"
 alacritty_terminal = "0.24"
 
+[features]
+default = []
+gpm = []
+
 [profile.dev]
 opt-level = 1
 

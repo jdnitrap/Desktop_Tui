@@ -1,0 +1,15 @@
+# Horizontal Split Layout
+#
+# All panes are split from left to right (row layout).
+# Each pane receives an equal share of the horizontal space.
+#
+# Best for:
+# - Wide displays with multiple side-by-side terminals
+# - Monitoring dashboard + logs + editor in a row
+# - Symmetric multitasking on widescreen setups
+#
+# To use this layout:
+#   desktop-tui layout apply horizontal
+# Or via keybinding: Ctrl+Space L, then type "horizontal" and press Enter
+
+layout = "horizontal"

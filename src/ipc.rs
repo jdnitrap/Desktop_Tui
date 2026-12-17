@@ -65,6 +65,14 @@ pub enum ClientMessage {
     SetWindowTitle { title: String },
     /// Request scrollback history for copy mode
     GetScrollback,
+    /// Apply a layout from a TOML file: layout apply <name>
+    ApplyLayout {
+        name: String,
+        #[serde(default)]
+        workspace: Option<u16>,
+    },
+    /// Toggle floating state for a window
+    ToggleFloat { window_id: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -83,6 +91,8 @@ pub struct WindowSnapshot {
     pub attention: bool,
     pub screen_buffer: Option<String>,
     pub grid: Option<TerminalGrid>,
+    #[serde(default)]
+    pub is_floating: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

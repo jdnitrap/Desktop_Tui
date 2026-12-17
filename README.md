@@ -1,6 +1,94 @@
-# Desktop TUI — TTY Desktop Shell for NixOS
+# Desktop TUI — TTY Desktop Shell
 
-A full desktop environment that lives in the terminal: status bar, launcher, workspaces, and native PTY shell integration.
+A full desktop environment that lives in the terminal: status bar, launcher, workspaces, and native PTY shell integration. Designed for **NixOS** but works on any Linux distribution with Rust and the required dependencies.
+
+**Features:**
+- **Daemon + client architecture** — Apps keep running when you detach; attach from multiple terminals
+- **Tiling window manager** — Automatic layout splits; full keyboard + mouse control
+- **Window titles** — Every window displays a title bar with focus indicator and window controls
+- **Mouse support** — Click to focus, dock/launcher interaction, scroll in apps
+- **Multi-workspace** — Four independent workspaces with quick switching
+- **Copy mode** — Vi-style scrollback browsing with search and selection
+- **App launcher** — Discover and run apps from `$PATH`, Flatpak, nixpkgs, or custom declarations
+- **Window rules** — Pin apps to workspaces, override titles
+- **Clipboard integration** — OSC 52 clipboard sync to host terminal, clipboard history
+- **Full ANSI support** — Proper terminal emulation for btop, vim, yazi, tmux, etc.
+- **Themes** — Night (default) and Print modes from Ember Atelier palette; toggle at runtime
+
+## Install
+
+### Via Nix Flake
+
+Add `desktop-tui` to your flake inputs:
+
+```nix
+{
+  description = "My system configuration";
+  
+  inputs = {
+    nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
+    desktop-tui.url = "github:your-org/desktop-tui";
+  };
+
+  outputs = { self, nixpkgs, desktop-tui }:
+    {
+      nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
+        system = "x86_64-linux";
+        modules = [
+          desktop-tui.nixosModules.default
+          ({ config, pkgs, ... }: {
+            programs.desktop-tui.enable = true;
+          })
+        ];
+      };
+    };
+}
+```
+
+Then rebuild:
+
+```bash
+sudo nixos-rebuild switch --flake .#myhost
+```
+
+### Via Home Manager
+
+If using Home Manager as a module:
+
+```nix
+imports = [ inputs.desktop-tui.homeManagerModules.default ];
+
+programs.desktop-tui = {
+  enable = true;
+  daemon.enable = true;  # Optional: auto-start daemon
+};
+```
+
+Then rebuild your Home Manager configuration:
+
+```bash
+home-manager switch
+```
+
+### Via Nix Profile (Standalone)
+
+For imperative installation without system rebuild:
+
+```bash
+nix profile install github:your-org/desktop-tui
+desktop-tui
+```
+
+### Without Nix
+
+If you have Rust installed directly:
+
+```bash
+git clone https://github.com/your-org/desktop-tui
+cd desktop-tui
+cargo build --release
+./target/release/desktop-tui
+```
 
 ## Quick Start
 
@@ -59,38 +147,133 @@ desktop-tui ps
 - Permissions: `0700` (only owner can connect)
 - Messages: JSON-serialized events, one per line
 
-## Usage
+## Quickstart
 
-### Core Keys
-- `Alt+Tab` — Window switcher (quick navigation)
-- `Ctrl+Space` — Enter prefix mode
-- `Ctrl+D` — Detach from daemon
-- `Ctrl+C` — Quit (with confirmation)
+1. **Start the daemon:**
+   ```bash
+   nix develop -c cargo run
+   # or just: cargo run
+   ```
 
-### Prefix Mode (Ctrl+Space)
-After pressing `Ctrl+Space`, type:
-- `c` — New shell window
-- `x` — Close focused window
-- `1–4` — Switch to workspace 1–4
-- `/` or `Space` — Open launcher
-- `Esc` or `q` — Exit prefix mode
-- Shows on-screen hint with all available commands
+2. **Create windows:** Press `Ctrl+Space` then `c` to open a new shell
 
-### Window Management (Direct Keys)
-- `Tab` — Focus next window
-- `Shift+Tab` — Focus previous window
-- `Ctrl+W` — Close focused window
-- `Ctrl+1–4` — Switch workspace
-- `/` — Open launcher (discover and launch apps)
+3. **Navigate:** Use `Tab`/`Shift+Tab` to cycle between windows in the workspace
 
-### Launcher
-- `/` — Open launcher (fuzzy search available apps)
-- Type to filter available commands and apps
-- `Up/Down` arrows or mouse scroll — Navigate
-- `Enter` — Run selected command (opens in new window)
-- `Esc` — Close launcher
+4. **Attach from another terminal:**
+   ```bash
+   desktop-tui attach
+   ```
+   Your session continues in the background even if you detach (`Ctrl+Space d`)
 
-#### App Discovery
+5. **Manage windows:**
+   - Close focused window: `Ctrl+Space x` or `Ctrl+W`
+   - Switch workspace: `Ctrl+1`, `Ctrl+2`, `Ctrl+3`, `Ctrl+4`
+   - Launch apps: `/` or `Ctrl+Space` then `Space`
+
+6. **Copy mode:** `Ctrl+Space [` to enter copy mode (vi motions `hjkl`, search with `/`, yank with `y`)
+
+## Hints & Help
+
+Desktop_TUI includes an always-on context help system (hints) that shows available commands for the current mode.
+
+### How Hints Work
+
+- **Automatic display:** When you enter **Prefix Mode** (`Ctrl+Space` or `/`), the hints overlay automatically displays all available prefix mode commands
+- **Keep hints visible:** Press `?` while in Prefix Mode to keep the help overlay displayed
+- **Quick reference:** The hints include all keybindings available from the current mode
+- **Configuration:** Hints can be toggled on/off and positioned via config (see Configuration section below)
+
+### Hints in Prefix Mode
+
+When you press `Ctrl+Space` or `/`, a cheatsheet overlay appears showing:
+- Window management commands (`c` new shell, `x` close, etc.)
+- Workspace navigation (`1-4`)
+- Layout controls (`v`/`h`/`m`)
+- System actions (`t` theme, `r` reload, etc.)
+- And more — just press `?` to see it again
+
+## Keymap Reference
+
+| **Action** | **Normal Mode** | **Prefix Mode** (`Ctrl+Space`) | **Notes** |
+|---|---|---|---|
+| **Window Management** | | | |
+| New shell | | `c` or `Enter` | Opens shell in current workspace |
+| Close focused window | `Ctrl+W` | `x` | Removes tile and reflows |
+| Focus next window | `Tab` | — | Cycles through workspace |
+| Focus previous window | `Shift+Tab` | — | Cycles through workspace |
+| **Workspaces** | | | |
+| Switch to workspace 1–4 | `Ctrl+1–4` | `1–4` | Each workspace has independent windows |
+| **Launcher & Apps** | | | |
+| Open launcher (search) | `/` | `/` or `Space` | Fuzzy-match apps, `$PATH` binaries, Flatpak |
+| — | | | Type to filter, `Up`/`Down` to navigate, `Enter` to run |
+| **Layout Modes** | | | |
+| Toggle vertical split | | `v` | Current tile splits vertically |
+| Toggle horizontal split | | `h` | Current tile splits horizontally |
+| Monocle/Master layout | | `m` | Focus mode (one tile full, others hidden) |
+| **Session & Daemon** | | | |
+| Detach (keep daemon running) | `Ctrl+D` | `d` | Daemon continues; reattach with `desktop-tui attach` |
+| Quit (with confirmation) | `Ctrl+C` | — | Shuts down daemon and all apps |
+| **Clipboard & History** | | | |
+| Paste from clipboard history | | `v` | Browse recent copies (vim-style `j`/`k`) |
+| **Copy Mode** | | | |
+| Enter copy mode | | `[` | Per-window scrollback + search |
+| — Copy Mode Bindings | | | |
+| Move cursor | `hjkl` or arrows | — | Vi-style navigation in scrollback |
+| Jump to line start/end | `0` / `$` | — | Column navigation |
+| Start selection | `v` or `Space` | — | Toggle visual selection anchor |
+| Yank (copy) selection | `y` | — | Sends to system clipboard (OSC 52) |
+| Search forward | `/` | — | Search in scrollback, then `n`/`N` to find next/prev |
+| Find next match | `n` | — | Repeat last search forward |
+| Find previous match | `N` | — | Repeat last search backward |
+| Exit copy mode | `Esc` or `q` | — | Return to normal mode |
+| **Window Decoration** | | | |
+| Window switcher (Alt+Tab) | `Alt+Tab` | — | List windows across workspaces; type to filter |
+| Rename focused window | | `,` | Edit window title (overrides PTY title) |
+| **System & Config** | | | |
+| Theme toggle (Night/Print) | `Ctrl+T` | `t` | Persist to `~/.config/desktop-tui/config.toml` |
+| Reload config | | `r` | Hot-reload apps, rules, theme from TOML |
+| Toggle broadcast mode | | `b` | Send typed input to all windows on workspace |
+| Scratch pane | | `s` | Floating overlay window (over tiling) |
+| **Status & Notifications** | | | |
+| Notification center | | `n` | View recent notifications (last 30) |
+| System info | | — | Show NixOS generation, load, memory |
+| Help / Cheatsheet | | `?` | Keep hints visible in prefix mode |
+
+## Configuration
+
+### Config File Location
+
+Desktop_TUI configuration is stored in TOML format at:
+```
+~/.config/desktop-tui/config.toml
+```
+
+### Display & Hints
+
+Configure the hints overlay behavior in your config:
+
+```toml
+# ~/.config/desktop-tui/config.toml
+
+# Enable or disable the hints overlay (default: true)
+hints = true
+
+# Position hints at the bottom or top of the screen (default: "bottom")
+# Options: "bottom" or "top"
+hints_position = "bottom"
+
+# Theme: "night" or "print" (default: "night")
+theme = "night"
+```
+
+**Hints default to enabled** for new users. When enabled:
+- Hints automatically display when entering Prefix Mode (`Ctrl+Space` or `/`)
+- Pressing `?` in Prefix Mode keeps the hints overlay visible
+- Setting `hints = false` hides the hints overlay permanently (users can still access documentation via README)
+
+## Apps & Launcher
+
+### App Discovery
 Desktop_TUI automatically discovers apps from multiple sources in this order:
 
 1. **Home Manager/apps.d** — Declarative apps from `~/.config/desktop-tui/apps.d/` (highest priority)
@@ -105,6 +288,8 @@ Add apps to your `~/.config/desktop-tui/config.toml`:
 ```toml
 # ~/.config/desktop-tui/config.toml
 theme = "night"
+hints = true
+hints_position = "bottom"
 
 [[apps]]
 name = "btop"
@@ -158,20 +343,49 @@ If a rule matches:
 
 The first matching rule is applied. Rules with both `command` and `name` require both to match.
 
-### Workspaces
-- Each workspace has its own set of windows
-- Click workspace indicators in dock: `[1] 2 3 4` to switch
-- Use `Ctrl+Space` then `1–4` to switch programmatically
+## Workspaces
 
-### Shell
-- When a window is focused, all keys are sent to the shell
-- Type commands normally
-- Use standard terminal shortcuts (Ctrl-C, Ctrl-Z, etc.)
+Each workspace has its own independent set of tiled windows. Switch between workspaces using:
+- `Ctrl+1`, `Ctrl+2`, `Ctrl+3`, `Ctrl+4` — Direct switch
+- `Ctrl+Space 1–4` — Via prefix mode
+- Click workspace indicators in dock (`[1] 2 3 4`) — With mouse
 
-### Visual Indicators
-- `●` = focused window (accent color border)
-- `○` = unfocused window  
-- `[─][□][×]` = title bar window control stubs (decorative)
+## Layouts
+
+Desktop TUI supports declarative layout presets that define how windows tile within a workspace. Layouts let you save your preferred configurations (master/detail, vertical, horizontal, monocle) and apply them with a keybinding or CLI command.
+
+### Quick Reference
+
+- **Master** (`Ctrl+Space L` → `master`) — One large pane + secondary panes stacked (default for mixed tasks)
+- **Vertical** — Panes split top-to-bottom
+- **Horizontal** — Panes split left-to-right
+- **Monocle** (`Ctrl+Space m`) — Single pane fullscreen (focus mode)
+
+Apply layouts via:
+```bash
+# CLI
+desktop-tui layout apply master
+
+# Keybinding (at runtime)
+Ctrl+Space L, then type layout name
+```
+
+For complete documentation including custom presets, see `docs/LAYOUTS.md` and example layouts in `docs/example-layouts/`.
+
+## Shell & PTY Forwarding
+
+When a window is focused, all keyboard input is sent directly to the shell. Use standard terminal shortcuts:
+- `Ctrl+C` — Interrupt (sent to child process)
+- `Ctrl+Z` — Suspend job
+- `Ctrl+D` — Send EOF (exit shell)
+
+The shell receives a proper PTY with ANSI/xterm support, enabling full-featured TUI apps (vim, btop, yazi, etc.) to render correctly with colors and formatting.
+
+## Visual Indicators
+
+- `●` = **focused window** (accent color highlight on title bar)
+- `○` = **unfocused window** (muted indicator)
+- `[─][□][×]` = **title bar control stubs** (decorative; full functionality via keyboard/mouse)
 
 ## Architecture
 
@@ -405,6 +619,10 @@ These are planned for phase 2 as the core daemon/client and session architecture
 - Launcher indexes all executables in `$PATH` with fuzzy matching
 - PTY shell runs your `$SHELL` (or bash if not set)
 - Terminal state is restored on exit
+
+## Release Notes
+
+**Version 0.1.0** — See [`CHANGELOG.md`](./CHANGELOG.md) for the complete 0.1.0 release notes, including features, changes, fixes, and known limitations.
 
 ## Validation & Smoke Tests
 

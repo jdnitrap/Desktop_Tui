@@ -1,0 +1,15 @@
+# Vertical Split Layout
+#
+# All panes are split from top to bottom (column layout).
+# Each pane receives an equal share of the vertical space.
+#
+# Best for:
+# - Multiple shell windows at once (stack of terminals)
+# - Reading log files side-by-side with an editor
+# - Symmetric multitasking with similar-sized panes
+#
+# To use this layout:
+#   desktop-tui layout apply vertical
+# Or via keybinding: Ctrl+Space L, then type "vertical" and press Enter
+
+layout = "vertical"
