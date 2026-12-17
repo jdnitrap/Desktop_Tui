@@ -61,7 +61,7 @@ See `README.md` for install and usage, `docs/LAYOUTS.md` for layout files, `CHAN
 | Layout files | Apply global enum | No real per-workspace layout map; no `default_layout` in config; CLI `--workspace` not implemented |
 | Hints | Config + prefix help | Hint row can disagree with daemon mouse / PTY `content_size` math |
 | gpm | Feature `gpm` reads `/dev/gpmdata` repeater events | Needs `gpm -R` running; default build unaffected |
-| GUI apps | Spawn when display exists | No nested compositor (cage/labwc) |
+| GUI apps | Reuse `DISPLAY`/`WAYLAND_DISPLAY`; else **cage** nested (`gui-backend` / `gui-launch --dry-run`) | No TUI framebuffer embed; labwc/weston detect-only |
 | NixOS rebuild | Copy command string | No privileged rebuild/switch from the TUI |
 | Session restore | Layout + titles + cwd + float flag | Fresh processes (no full env/PTY resurrection) |
 | Tile size | Equal splits / master ratio | No keyboard or drag split-ratio adjust |

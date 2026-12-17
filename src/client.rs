@@ -10,7 +10,6 @@ use crossterm::{
 };
 use ratatui::prelude::*;
 use std::io::{self, Write};
-use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -51,11 +50,6 @@ pub struct Client {
     hints_position: String,
     #[cfg(feature = "gpm")]
     gpm: crate::input::GpmMouse,
-}
-
-fn has_graphical_display() -> bool {
-    std::env::var_os("WAYLAND_DISPLAY").is_some()
-        || std::env::var_os("DISPLAY").is_some()
 }
 
 impl Client {
@@ -538,32 +532,17 @@ impl Client {
     async fn confirm_launcher_selection(&mut self) -> Result<()> {
         if let Some(app) = self.launcher_matches.get(self.launcher_selected) {
             if app.kind == crate::config::AppKind::Gui {
-                if has_graphical_display() {
-                    Command::new(&app.command)
-                        .args(&app.args)
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .spawn()
-                        .ok();
-
-                    let msg = format!("Started {}", app.name);
-                    if let Ok(mut n) = self.notification.lock() {
-                        *n = Some(crate::ui::Notification::new(msg.clone()));
-                    }
-                    if let Ok(mut log) = self.notification_log.lock() {
-                        log.insert(0, msg);
-                        log.truncate(30);
-                    }
-                } else {
-                    let msg = "No graphical display (set WAYLAND_DISPLAY/DISPLAY or use a nested compositor later)".to_string();
-                    if let Ok(mut n) = self.notification.lock() {
-                        *n = Some(crate::ui::Notification::new(msg.clone()));
-                    }
-                    if let Ok(mut log) = self.notification_log.lock() {
-                        log.insert(0, msg);
-                        log.truncate(30);
-                    }
+                let result = crate::apps::gui_launch::spawn_gui(&app.command, &app.args);
+                let msg = match result {
+                    Ok(msg) => msg,
+                    Err(msg) => msg,
+                };
+                if let Ok(mut n) = self.notification.lock() {
+                    *n = Some(crate::ui::Notification::new(msg.clone()));
+                }
+                if let Ok(mut log) = self.notification_log.lock() {
+                    log.insert(0, msg);
+                    log.truncate(30);
                 }
             } else {
                 let config = crate::config::Config::load().unwrap_or_default();

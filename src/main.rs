@@ -96,6 +96,25 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        Some("gui-backend") => {
+            gui_backend_command()?;
+        }
+        Some("gui-launch") => {
+            if args.len() < 3 {
+                eprintln!("usage: desktop-tui gui-launch [--dry-run] <command> [args...]");
+                std::process::exit(2);
+            }
+            if args[2] == "--dry-run" {
+                if args.len() < 4 {
+                    eprintln!("usage: desktop-tui gui-launch --dry-run <command> [args...]");
+                    std::process::exit(2);
+                }
+                gui_launch_dry_run(&args[3..].to_vec())?;
+            } else {
+                eprintln!("usage: desktop-tui gui-launch [--dry-run] <command> [args...]");
+                std::process::exit(2);
+            }
+        }
         _ => {
             ensure_daemon_process().await?;
             let mut client = client::Client::new().await?;
@@ -606,5 +625,57 @@ async fn layout_apply_command(name: String) -> Result<()> {
         }
     }
 
+    Ok(())
+}
+
+fn gui_backend_command() -> Result<()> {
+    let backend = apps::gui_launch::detect_backend();
+    let output = match backend {
+        apps::gui_launch::GuiBackend::ReuseDisplay => "reuse",
+        apps::gui_launch::GuiBackend::Nested { ref compositor } => {
+            match compositor.as_str() {
+                "cage" => "cage",
+                "labwc" => "labwc",
+                "weston" => "weston",
+                _ => "none",
+            }
+        }
+        apps::gui_launch::GuiBackend::Unavailable => "none",
+    };
+    println!("{}", output);
+    Ok(())
+}
+
+fn gui_launch_dry_run(args: &[String]) -> Result<()> {
+    if args.is_empty() {
+        eprintln!("usage: desktop-tui gui-launch --dry-run <command> [args...]");
+        std::process::exit(2);
+    }
+
+    let command = &args[0];
+    let launch_args = &args[1..];
+
+    let backend = apps::gui_launch::detect_backend();
+    match backend {
+        apps::gui_launch::GuiBackend::ReuseDisplay => {
+            println!("{}", command);
+            for arg in launch_args {
+                println!("{}", arg);
+            }
+        }
+        apps::gui_launch::GuiBackend::Nested { ref compositor } if compositor == "cage" => {
+            let argv = apps::gui_launch::cage_command_line(command, &launch_args.to_vec());
+            for part in argv {
+                print!("{} ", part);
+            }
+            println!();
+        }
+        apps::gui_launch::GuiBackend::Nested { .. } => {
+            println!("unavailable");
+        }
+        apps::gui_launch::GuiBackend::Unavailable => {
+            println!("unavailable");
+        }
+    }
     Ok(())
 }
