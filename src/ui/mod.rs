@@ -210,6 +210,19 @@ pub fn draw_system_info(f: &mut Frame, full: Rect, theme: ThemeMode) {
     }
 
     lines.push(Line::raw("").style(Theme::style_text(theme)));
+    
+    // Show failed units
+    let failed_units = crate::sys::list_failed_user_units();
+    if failed_units.is_empty() {
+        lines.push(Line::raw("Failed units: none").style(Theme::style_text(theme)));
+    } else {
+        lines.push(Line::raw("Failed units:").style(Theme::style_text(theme)));
+        for unit in failed_units.iter().take(3) {
+            lines.push(Line::raw(format!("  {}", unit)).style(Theme::style_text(theme)));
+        }
+    }
+
+    lines.push(Line::raw("").style(Theme::style_text(theme)));
     lines.push(Line::raw("Esc / click outside to close").style(Theme::style_accent(theme)));
 
     let paragraph = Paragraph::new(lines)

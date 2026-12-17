@@ -110,6 +110,50 @@ impl Daemon {
             }
         });
 
+        // Spawn systemd/generation polling task
+        let notify_tx_poll = notify_tx.clone();
+        let mut systemd_shutdown = shutdown_tx.subscribe();
+        tokio::spawn(async move {
+            use std::collections::HashSet;
+            let mut last_failed: HashSet<String> = HashSet::new();
+            let mut last_gen: Option<u64> = None;
+            loop {
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(20)) => {
+                        // Check failed units
+                        let current_failed = crate::sys::list_failed_user_units();
+                        let current_failed_set: HashSet<String> = current_failed.iter().cloned().collect();
+                        
+                        // Notify on new failures
+                        for unit in current_failed_set.iter() {
+                            if !last_failed.contains(unit) {
+                                let msg = format!("Unit failed: {}", unit);
+                                let _ = notify_tx_poll.send(msg);
+                            }
+                        }
+                        last_failed = current_failed_set;
+                        
+                        // Check generation
+                        if let Some(gen) = crate::sys::current_system_generation() {
+                            if let Some(old_gen) = last_gen {
+                                if gen != old_gen {
+                                    let msg = format!("NixOS generation now {} (was {})", gen, old_gen);
+                                    let _ = notify_tx_poll.send(msg);
+                                }
+                            }
+                            last_gen = Some(gen);
+                        }
+                    }
+                    _ = systemd_shutdown.changed() => {
+                        if *systemd_shutdown.borrow() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+
+
         // Accept client connections until Shutdown
         loop {
             tokio::select! {

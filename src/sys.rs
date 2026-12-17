@@ -155,6 +155,55 @@ pub fn get_nixos_generation() -> Option<String> {
     None
 }
 
+/// Parse `systemctl --user --failed --no-legend --no-pager` style lines.
+/// Each non-empty line → unit name = first whitespace field.
+pub fn parse_systemctl_failed_lines(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|line| !line.trim().is_empty())
+        .filter_map(|line| line.split_whitespace().next().map(|s| s.to_string()))
+        .collect()
+}
+
+/// Run `systemctl --user --failed --no-legend --no-pager`.
+/// On error / missing systemctl → empty Vec.
+pub fn list_failed_user_units() -> Vec<String> {
+    let output = match std::process::Command::new("systemctl")
+        .args(["--user", "--failed", "--no-legend", "--no-pager"])
+        .output()
+    {
+        Ok(out) => out,
+        Err(_) => return Vec::new(),
+    };
+
+    if !output.status.success() {
+        return Vec::new();
+    }
+
+    let stdout = match String::from_utf8(output.stdout) {
+        Ok(s) => s,
+        Err(_) => return Vec::new(),
+    };
+
+    parse_systemctl_failed_lines(&stdout)
+}
+
+/// Current system profile generation number only (u64), from
+/// `/nix/var/nix/profiles/system` symlink target basename like `system-169-link` → 169.
+pub fn current_system_generation() -> Option<u64> {
+    let system_profile = Path::new("/nix/var/nix/profiles/system");
+    if let Ok(target) = fs::read_link(system_profile) {
+        if let Some(name) = target.file_name().and_then(|n| n.to_str()) {
+            if let Some(num_str) = name
+                .strip_prefix("system-")
+                .and_then(|s| s.strip_suffix("-link"))
+            {
+                return num_str.parse().ok();
+            }
+        }
+    }
+    None
+}
+
 /// Battery percent 0–100 and charging flag, from `/sys/class/power_supply/BAT*`.
 /// Prefer first BAT* with `capacity`. `None` if no battery (desktop).
 pub fn battery_status() -> Option<(u8, bool)> {
@@ -436,5 +485,38 @@ mod tests {
     #[test]
     fn bluetooth_status_probes() {
         bluetooth_status();
+    }
+
+    #[test]
+    fn parse_systemctl_failed_lines_two_units() {
+        let text = "unit1.service  failed  failed\nunit2.service  failed  failed\n";
+        let result = parse_systemctl_failed_lines(text);
+        assert_eq!(result.len(), 2);
+        assert!(result.contains(&"unit1.service".to_string()));
+        assert!(result.contains(&"unit2.service".to_string()));
+    }
+
+    #[test]
+    fn parse_systemctl_failed_lines_empty() {
+        let text = "";
+        let result = parse_systemctl_failed_lines(text);
+        assert_eq!(result, Vec::<String>::new());
+    }
+
+    #[test]
+    fn parse_systemctl_failed_lines_whitespace_only() {
+        let text = "   \n\n  \n";
+        let result = parse_systemctl_failed_lines(text);
+        assert_eq!(result, Vec::<String>::new());
+    }
+
+    #[test]
+    fn current_system_generation_parses() {
+        if Path::new("/nix/var/nix/profiles/system").exists() {
+            let gen = current_system_generation();
+            if let Some(g) = gen {
+                assert!(g > 0);
+            }
+        }
     }
 }
