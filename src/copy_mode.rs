@@ -75,6 +75,84 @@ pub fn clamp_cursor(lines: &[String], row: usize, col: usize) -> (usize, usize) 
     (row, col)
 }
 
+pub fn find_match(
+    lines: &[String],
+    query: &str,
+    from: (usize, usize),
+    forward: bool,
+) -> Option<(usize, usize)> {
+    if query.is_empty() || lines.is_empty() {
+        return None;
+    }
+
+    let query_chars: Vec<char> = query.to_lowercase().chars().collect();
+    let qlen = query_chars.len();
+    if qlen == 0 {
+        return None;
+    }
+    let total_rows = lines.len();
+
+    let line_chars = |line: &str| -> Vec<char> { line.to_lowercase().chars().collect() };
+
+    let find_forward_in = |chars: &[char], from_col: usize| -> Option<usize> {
+        if from_col >= chars.len() {
+            return None;
+        }
+        let last = chars.len().saturating_sub(qlen);
+        for col in from_col..=last {
+            if chars[col..col + qlen] == query_chars[..] {
+                return Some(col);
+            }
+        }
+        None
+    };
+
+    let find_backward_in = |chars: &[char], to_col_inclusive: usize| -> Option<usize> {
+        if chars.len() < qlen {
+            return None;
+        }
+        let max_start = chars.len().saturating_sub(qlen).min(to_col_inclusive);
+        for col in (0..=max_start).rev() {
+            if chars[col..col + qlen] == query_chars[..] {
+                return Some(col);
+            }
+        }
+        None
+    };
+
+    if forward {
+        let (start_row, start_col) = from;
+        for offset in 0..total_rows {
+            let row_idx = (start_row + offset) % total_rows;
+            let chars = line_chars(&lines[row_idx]);
+            let search_from = if row_idx == start_row && offset == 0 {
+                start_col
+            } else {
+                0
+            };
+            if let Some(pos) = find_forward_in(&chars, search_from) {
+                return Some((row_idx, pos));
+            }
+        }
+    } else {
+        let (start_row, start_col) = from;
+        for offset in 0..total_rows {
+            let row_idx = (start_row + total_rows - (offset % total_rows)) % total_rows;
+            let chars = line_chars(&lines[row_idx]);
+            let search_to = if row_idx == start_row && offset == 0 {
+                start_col
+            } else {
+                chars.len().saturating_sub(1)
+            };
+            if let Some(pos) = find_backward_in(&chars, search_to) {
+                return Some((row_idx, pos));
+            }
+        }
+    }
+
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,5 +168,54 @@ mod tests {
     fn yank_single_char() {
         let lines = vec!["hello".into()];
         assert_eq!(yank_selection(&lines, (0, 1), (0, 1)), "e");
+    }
+
+    #[test]
+    fn find_match_forward_same_line() {
+        let lines = vec!["hello world".into()];
+        let result = find_match(&lines, "world", (0, 0), true);
+        assert_eq!(result, Some((0, 6)));
+    }
+
+    #[test]
+    fn find_match_forward_next_line() {
+        let lines = vec!["hello".into(), "world foo".into(), "bar".into()];
+        let result = find_match(&lines, "foo", (0, 0), true);
+        assert_eq!(result, Some((1, 6)));
+    }
+
+    #[test]
+    fn find_match_case_insensitive() {
+        let lines = vec!["Hello World".into()];
+        let result = find_match(&lines, "hello", (0, 0), true);
+        assert_eq!(result, Some((0, 0)));
+    }
+
+    #[test]
+    fn find_match_backward() {
+        let lines = vec!["hello world".into(), "hello again".into()];
+        let result = find_match(&lines, "hello", (1, 11), false);
+        assert_eq!(result, Some((1, 0)));
+    }
+
+    #[test]
+    fn find_match_wrap_forward() {
+        let lines = vec!["foo bar".into(), "baz".into()];
+        let result = find_match(&lines, "foo", (1, 0), true);
+        assert_eq!(result, Some((0, 0)));
+    }
+
+    #[test]
+    fn find_match_empty_query() {
+        let lines = vec!["hello".into()];
+        let result = find_match(&lines, "", (0, 0), true);
+        assert_eq!(result, None);
+    }
+
+    #[test]
+    fn find_match_no_match() {
+        let lines = vec!["hello".into(), "world".into()];
+        let result = find_match(&lines, "xyz", (0, 0), true);
+        assert_eq!(result, None);
     }
 }

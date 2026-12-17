@@ -679,6 +679,8 @@ pub fn draw_copy_mode(
     anchor: Option<(usize, usize)>,
     selecting: bool,
     theme: ThemeMode,
+    searching: bool,
+    search_query: &str,
 ) {
     if area.height < 2 {
         return;
@@ -744,8 +746,15 @@ pub fn draw_copy_mode(
     }
 
     f.render_widget(Paragraph::new(out_lines), content);
+
+    let footer_text = if searching || !search_query.is_empty() {
+        format!("SEARCH: {}_", search_query)
+    } else {
+        "COPY  hjkl move · PgUp/PgDn scroll · g/G first/last · Space/v select · y/Enter yank · / search · n/N next/prev · Esc".to_string()
+    };
+
     f.render_widget(
-        Paragraph::new("COPY  hjkl move · PgUp/PgDn scroll · g/G first/last · Space/v select · y/Enter yank · Esc")
+        Paragraph::new(footer_text)
             .style(Theme::style_accent(theme)),
         footer,
     );

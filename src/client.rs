@@ -43,6 +43,8 @@ pub struct Client {
     copy_anchor: Option<(usize, usize)>,
     copy_selecting: bool,
     copy_pending_scrollback: bool,
+    copy_searching: bool,
+    copy_search: String,
     rename_input: String,
 }
 
@@ -211,6 +213,8 @@ impl Client {
             copy_anchor: None,
             copy_selecting: false,
             copy_pending_scrollback: false,
+            copy_searching: false,
+            copy_search: String::new(),
             rename_input: String::new(),
         })
     }
@@ -742,6 +746,8 @@ impl Client {
         self.copy_cursor = (0, 0);
         self.copy_anchor = None;
         self.copy_selecting = false;
+        self.copy_searching = false;
+        self.copy_search.clear();
 
         // Request scrollback history (clear any stale reply first)
         if let Ok(mut sb) = self.scrollback.lock() {
@@ -759,9 +765,74 @@ impl Client {
 
     async fn handle_copy_mode_key(&mut self, key: crossterm::event::KeyEvent) -> Result<()> {
         use crossterm::event::KeyCode;
-        use crate::copy_mode::{clamp_cursor, yank_selection};
+        use crate::copy_mode::{clamp_cursor, yank_selection, find_match};
+
+        if self.copy_searching {
+            match key.code {
+                KeyCode::Esc => {
+                    self.copy_searching = false;
+                }
+                KeyCode::Enter => {
+                    if !self.copy_search.is_empty() {
+                        if let Some(pos) =
+                            find_match(&self.copy_lines, &self.copy_search, self.copy_cursor, true)
+                        {
+                            self.copy_cursor = pos;
+                        }
+                    }
+                    self.copy_searching = false;
+                }
+                KeyCode::Char('n') => {
+                    if !self.copy_search.is_empty() {
+                        let (r, c) = self.copy_cursor;
+                        let start = (r, c.saturating_add(1));
+                        if let Some(pos) = find_match(&self.copy_lines, &self.copy_search, start, true)
+                        {
+                            self.copy_cursor = pos;
+                        }
+                    }
+                }
+                KeyCode::Char('N') => {
+                    if !self.copy_search.is_empty() {
+                        if let Some(pos) =
+                            find_match(&self.copy_lines, &self.copy_search, self.copy_cursor, false)
+                        {
+                            self.copy_cursor = pos;
+                        }
+                    }
+                }
+                KeyCode::Backspace => {
+                    self.copy_search.pop();
+                }
+                KeyCode::Char(c) => {
+                    self.copy_search.push(c);
+                }
+                _ => {}
+            }
+            return Ok(());
+        }
 
         match key.code {
+            KeyCode::Char('/') => {
+                self.copy_searching = true;
+                self.copy_search.clear();
+            }
+            KeyCode::Char('n') => {
+                if !self.copy_search.is_empty() {
+                    let (r, c) = self.copy_cursor;
+                    let search_start = (r, c.saturating_add(1));
+                    if let Some(pos) = find_match(&self.copy_lines, &self.copy_search, search_start, true) {
+                        self.copy_cursor = pos;
+                    }
+                }
+            }
+            KeyCode::Char('N') => {
+                if !self.copy_search.is_empty() {
+                    if let Some(pos) = find_match(&self.copy_lines, &self.copy_search, self.copy_cursor, false) {
+                        self.copy_cursor = pos;
+                    }
+                }
+            }
             KeyCode::Esc | KeyCode::Char('q') => {
                 self.mode = AppMode::Normal;
                 self.copy_selecting = false;
@@ -1728,6 +1799,8 @@ impl Client {
                     self.copy_anchor,
                     self.copy_selecting,
                     theme,
+                    self.copy_searching,
+                    &self.copy_search,
                 );
             }
             AppMode::NotificationCenter => {
