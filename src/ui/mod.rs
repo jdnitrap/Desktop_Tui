@@ -61,7 +61,7 @@ pub fn scratch_panel_rect(full: Rect) -> Rect {
     }
 }
 
-pub fn draw_status_bar(f: &mut Frame, area: Rect, mode: AppMode, theme: ThemeMode, broadcast: bool) {
+pub fn draw_status_bar(f: &mut Frame, area: Rect, mode: AppMode, theme: ThemeMode, broadcast: bool, session_name: &str) {
     use chrono::Local;
 
     let now = Local::now();
@@ -128,6 +128,10 @@ pub fn draw_status_bar(f: &mut Frame, area: Rect, mode: AppMode, theme: ThemeMod
 
     if broadcast {
         status_text.push_str(" | BCAST");
+    }
+
+    if session_name != "default" {
+        status_text.push_str(&format!(" | sess:{}", session_name));
     }
 
     // Keep within the bar width (truncate with ellipsis).

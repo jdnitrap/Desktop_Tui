@@ -1431,7 +1431,8 @@ impl Client {
         } else {
             self.mode
         };
-        ui::draw_status_bar(f, status_bar_area, status_mode, theme, state.broadcast);
+        let session_name = crate::daemon::get_session_name();
+        ui::draw_status_bar(f, status_bar_area, status_mode, theme, state.broadcast, &session_name);
 
         let workspace_height = size.height.saturating_sub(2);
         let workspace_area = Rect {

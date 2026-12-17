@@ -2,6 +2,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+use crate::daemon;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedWindow {
@@ -29,11 +30,7 @@ fn default_layout() -> String {
 }
 
 pub fn session_dir() -> Result<PathBuf> {
-    let state_home = std::env::var("XDG_STATE_HOME")
-        .unwrap_or_else(|_| format!("{}/.local/state", std::env::var("HOME").unwrap_or_else(|_| ".".to_string())));
-    let dir = PathBuf::from(state_home).join("desktop-tui");
-    fs::create_dir_all(&dir)?;
-    Ok(dir)
+    daemon::session_state_dir()
 }
 
 pub fn save_session(session: &SavedSession) -> Result<()> {

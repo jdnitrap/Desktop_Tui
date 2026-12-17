@@ -21,7 +21,17 @@ use tokio::net::UnixStream;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let args: Vec<String> = env::args().collect();
+    let mut args: Vec<String> = env::args().collect();
+
+    let mut session_name = "default".to_string();
+    if args.len() > 2 && args[1] == "--session" {
+        session_name = args[2].clone();
+        args.remove(2);
+        args.remove(1);
+    } else if let Ok(env_session) = env::var("DTUI_SESSION") {
+        session_name = env_session;
+    }
+    daemon::set_session_name(session_name);
 
     match args.get(1).map(|s| s.as_str()) {
         Some("daemon") => {
@@ -139,6 +149,11 @@ async fn ps_command() -> Result<()> {
         if entries.is_empty() {
             println!("No windows running");
         } else {
+            let session = daemon::get_session_name();
+            if session != "default" {
+                println!("Session: {}", session);
+                println!();
+            }
             println!("Workspace | Title                            | Focused");
             println!("-----------|----------------------------------|--------");
             for entry in entries {

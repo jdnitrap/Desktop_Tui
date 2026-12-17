@@ -846,12 +846,53 @@ async fn save_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
     Ok(())
 }
 
+use std::sync::Mutex as StdMutex;
+
+/// Set by `main` from `--session` or `DTUI_SESSION` (CLI flag wins). Empty → "default".
+static SESSION_NAME: StdMutex<String> = StdMutex::new(String::new());
+
+pub fn set_session_name(name: String) {
+    if let Ok(mut s) = SESSION_NAME.lock() {
+        *s = name;
+    }
+}
+
+pub fn get_session_name() -> String {
+    if let Ok(s) = SESSION_NAME.lock() {
+        if s.is_empty() {
+            return "default".to_string();
+        }
+        return s.clone();
+    }
+    "default".to_string()
+}
+
 pub fn socket_path() -> Result<PathBuf> {
     let runtime_dir = std::env::var("XDG_RUNTIME_DIR")
         .unwrap_or_else(|_| "/tmp".to_string());
-    let dir = PathBuf::from(runtime_dir).join("desktop-tui");
+    let session = get_session_name();
+
+    let dir = if session == "default" {
+        PathBuf::from(runtime_dir).join("desktop-tui")
+    } else {
+        PathBuf::from(runtime_dir).join("desktop-tui").join(format!("session-{}", session))
+    };
     fs::create_dir_all(&dir)?;
     Ok(dir.join("socket"))
+}
+
+pub fn session_state_dir() -> Result<PathBuf> {
+    let state_home = std::env::var("XDG_STATE_HOME")
+        .unwrap_or_else(|_| format!("{}/.local/state", std::env::var("HOME").unwrap_or_else(|_| ".".to_string())));
+    let session = get_session_name();
+
+    let dir = if session == "default" {
+        PathBuf::from(state_home).join("desktop-tui")
+    } else {
+        PathBuf::from(state_home).join("desktop-tui").join("sessions").join(&session)
+    };
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
 }
 
 pub fn is_daemon_running() -> bool {
