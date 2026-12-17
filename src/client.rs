@@ -201,16 +201,17 @@ impl Client {
             }
         }
 
+        // Load config to get hints settings for initial resize
+        let config = crate::config::Config::load().unwrap_or_default();
+
         // Tell the daemon the pane content size so bash gets a correct winsize.
         if let Ok((cols, rows)) = crossterm::terminal::size() {
-            let (c, r) = content_size(cols, rows);
+            let (c, r) = crate::wm::content_size_for_chrome(cols, rows, config.hints, &config.hints_position);
             let msg = ClientMessage::Resize { cols: c, rows: r };
             let mut json = serde_json::to_string(&msg)?;
             json.push('\n');
             let _ = tx.send(json.into_bytes());
         }
-
-        let config = crate::config::Config::load().unwrap_or_default();
         
         Ok(Client {
             tx,
@@ -332,7 +333,7 @@ impl Client {
     }
 
     fn send_resize(&self, term_cols: u16, term_rows: u16) -> Result<()> {
-        let (cols, rows) = content_size(term_cols, term_rows);
+        let (cols, rows) = crate::wm::content_size_for_chrome(term_cols, term_rows, self.hints_enabled, &self.hints_position);
         let msg = ClientMessage::Resize { cols, rows };
         let mut json = serde_json::to_string(&msg)?;
         json.push('\n');
@@ -815,6 +816,10 @@ impl Client {
                     ..crate::config::Config::load().unwrap_or_default()
                 };
                 let _ = config.save();
+                // Send resize to daemon so PTYs match new chrome
+                if let Ok((cols, rows)) = crossterm::terminal::size() {
+                    let _ = self.send_resize(cols, rows);
+                }
                 self.prefix_active = false;
                 self.mode = AppMode::Normal;
             }
@@ -1682,7 +1687,9 @@ impl Client {
             _ => return Ok(()),
         };
 
-        // Include terminal size so the daemon can hit-test panes correctly.
+        // Include terminal size and chrome so the daemon can hit-test panes correctly.
+        let (ws_y, ws_h, _) = crate::wm::workspace_chrome(cols, rows, self.hints_enabled, &self.hints_position);
+        let chrome_bottom = rows.saturating_sub(ws_y + ws_h);
         let msg = ClientMessage::Mouse(SerializedMouseEvent {
             column: mouse.column,
             row: mouse.row,
@@ -1690,6 +1697,8 @@ impl Client {
             kind: kind.to_string(),
             cols,
             rows,
+            chrome_top: ws_y,
+            chrome_bottom,
         });
         let mut json = serde_json::to_string(&msg)?;
         json.push('\n');
@@ -1735,19 +1744,25 @@ impl Client {
             return;
         }
 
-        let (workspace_y, workspace_height) = if self.hints_position == "top" && self.hints_enabled {
-            // Hints at top after status bar
-            let hints_area = Rect {
-                x: 0,
-                y: 1,
-                width: size.width,
-                height: 1,
-            };
-            ui::draw_hints(f, hints_area, status_mode, theme, true);
-            (2, size.height.saturating_sub(3))
-        } else {
-            (1, size.height.saturating_sub(2 + hints_height))
-        };
+        let (workspace_y, workspace_height, _) = crate::wm::workspace_chrome(
+            size.width,
+            size.height,
+            self.hints_enabled,
+            &self.hints_position,
+        );
+
+        // Draw hints if enabled
+        if self.hints_enabled {
+            if self.hints_position == "top" {
+                let hints_area = Rect {
+                    x: 0,
+                    y: 1,
+                    width: size.width,
+                    height: 1,
+                };
+                ui::draw_hints(f, hints_area, status_mode, theme, true);
+            }
+        }
 
         let workspace_area = Rect {
             x: 0,
@@ -2051,9 +2066,7 @@ impl Client {
 
 /// Pane inner size matching `draw_pane_snapshot`: status + dock + title + borders.
 fn content_size(term_cols: u16, term_rows: u16) -> (u16, u16) {
-    let cols = term_cols.saturating_sub(2).max(2);
-    let rows = term_rows.saturating_sub(5).max(2);
-    (cols, rows)
+    crate::wm::content_size_for_chrome(term_cols, term_rows, false, "bottom")
 }
 
 impl Client {

@@ -414,9 +414,10 @@ async fn handle_client(
                                     } else {
                                         wm_guard.last_size
                                     };
-                                    let in_workspace = mouse.row > 0 && mouse.row + 1 < term_rows;
-
-                                    let (ws_x, ws_y, ws_w, ws_h) = crate::wm::workspace_content_box(term_cols, term_rows);
+                                    let chrome_top = if mouse.chrome_top > 0 { mouse.chrome_top } else { 1 };
+                                    let chrome_bottom = if mouse.chrome_bottom > 0 { mouse.chrome_bottom } else { 1 };
+                                    let (ws_x, ws_y, ws_w, ws_h) = crate::wm::workspace_content_box_chrome(term_cols, term_rows, chrome_top, chrome_bottom);
+                                    let in_workspace = mouse.row >= ws_y && mouse.row < ws_y + ws_h;
                                     let (float_x, float_y, float_w, float_h) = crate::wm::float_overlay_rect(ws_x, ws_y, ws_w, ws_h);
 
                                     let windows = &wm_guard.workspaces[wm_guard.active_workspace];
@@ -587,11 +588,16 @@ async fn handle_client(
                                 }
                                 ClientMessage::Resize { cols, rows } => {
                                     // If multiple clients send Resize, last one wins.
+                                    // cols, rows are already content size from client (chrome subtracted).
                                     let mut wm_guard = wm.lock().await;
                                     wm_guard.last_size = (cols.max(2), rows.max(2));
                                     let ws = wm_guard.active_workspace;
                                     
-                                    let (ws_x, ws_y, ws_w, ws_h) = crate::wm::workspace_content_box(cols, rows);
+                                    // For Resize, cols/rows are already workspace dimensions (content_size from client).
+                                    let ws_x = 0u16;
+                                    let ws_y = 0u16;
+                                    let ws_w = cols;
+                                    let ws_h = rows;
                                     let (float_x, float_y, float_w, float_h) = crate::wm::float_overlay_rect(ws_x, ws_y, ws_w, ws_h);
                                     
                                     let tiled_count = wm_guard.workspaces[ws].iter()

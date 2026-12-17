@@ -390,10 +390,41 @@ impl WindowManager {
     }
 }
 
+/// Returns (workspace_y, workspace_height, chrome_rows_total) for a terminal size.
+/// hints_position is "top" or anything else treated as "bottom".
+pub fn workspace_chrome(
+    term_cols: u16,
+    term_rows: u16,
+    hints_enabled: bool,
+    hints_position: &str,
+) -> (u16, u16, u16) {
+    let chrome_total = if hints_enabled { 3 } else { 2 };
+    let ws_y = if hints_enabled && hints_position == "top" { 2 } else { 1 };
+    let ws_h = term_rows.saturating_sub(chrome_total).max(1);
+    (ws_y, ws_h, chrome_total)
+}
+
+/// Returns (cols, rows) for content size that matches workspace_chrome().
+pub fn content_size_for_chrome(
+    term_cols: u16,
+    term_rows: u16,
+    hints_enabled: bool,
+    hints_position: &str,
+) -> (u16, u16) {
+    let (_ws_y, ws_h, _chrome_total) = workspace_chrome(term_cols, term_rows, hints_enabled, hints_position);
+    let cols = term_cols.max(2);
+    let rows = ws_h.max(2);
+    (cols, rows)
+}
+
 pub fn workspace_content_box(term_cols: u16, term_rows: u16) -> (u16, u16, u16, u16) {
+    workspace_content_box_chrome(term_cols, term_rows, 1, 1)
+}
+
+pub fn workspace_content_box_chrome(term_cols: u16, term_rows: u16, chrome_top: u16, chrome_bottom: u16) -> (u16, u16, u16, u16) {
     let ws_x = 0u16;
-    let ws_y = 1u16;
-    let ws_h = term_rows.saturating_sub(2);
+    let ws_y = chrome_top;
+    let ws_h = term_rows.saturating_sub(chrome_top + chrome_bottom);
     let ws_w = term_cols;
     (ws_x, ws_y, ws_w, ws_h)
 }
@@ -438,5 +469,68 @@ mod tests {
         assert!(point_in_rect(20, 7, 20, 7, 40, 12));
         assert!(!point_in_rect(19, 7, 20, 7, 40, 12));
         assert!(!point_in_rect(60, 7, 20, 7, 40, 12));
+    }
+
+    #[test]
+    fn test_workspace_chrome_no_hints() {
+        let (ws_y, ws_h, chrome_total) = workspace_chrome(80, 24, false, "bottom");
+        assert_eq!(ws_y, 1);
+        assert_eq!(chrome_total, 2);
+        assert_eq!(ws_h, 22);
+    }
+
+    #[test]
+    fn test_workspace_chrome_hints_bottom() {
+        let (ws_y, ws_h, chrome_total) = workspace_chrome(80, 24, true, "bottom");
+        assert_eq!(ws_y, 1);
+        assert_eq!(chrome_total, 3);
+        assert_eq!(ws_h, 21);
+    }
+
+    #[test]
+    fn test_workspace_chrome_hints_top() {
+        let (ws_y, ws_h, chrome_total) = workspace_chrome(80, 24, true, "top");
+        assert_eq!(ws_y, 2);
+        assert_eq!(chrome_total, 3);
+        assert_eq!(ws_h, 21);
+    }
+
+    #[test]
+    fn test_content_size_for_chrome_no_hints() {
+        let (cols, rows) = content_size_for_chrome(80, 24, false, "bottom");
+        assert_eq!(cols, 80);
+        assert_eq!(rows, 22);
+    }
+
+    #[test]
+    fn test_content_size_for_chrome_hints_bottom() {
+        let (cols, rows) = content_size_for_chrome(80, 24, true, "bottom");
+        assert_eq!(cols, 80);
+        assert_eq!(rows, 21);
+    }
+
+    #[test]
+    fn test_content_size_for_chrome_hints_top() {
+        let (cols, rows) = content_size_for_chrome(80, 24, true, "top");
+        assert_eq!(cols, 80);
+        assert_eq!(rows, 21);
+    }
+
+    #[test]
+    fn test_workspace_content_box_chrome() {
+        let (ws_x, ws_y, ws_w, ws_h) = workspace_content_box_chrome(80, 24, 1, 2);
+        assert_eq!(ws_x, 0);
+        assert_eq!(ws_y, 1);
+        assert_eq!(ws_w, 80);
+        assert_eq!(ws_h, 21);
+    }
+
+    #[test]
+    fn test_workspace_content_box_chrome_top() {
+        let (ws_x, ws_y, ws_w, ws_h) = workspace_content_box_chrome(80, 24, 2, 1);
+        assert_eq!(ws_x, 0);
+        assert_eq!(ws_y, 2);
+        assert_eq!(ws_w, 80);
+        assert_eq!(ws_h, 21);
     }
 }

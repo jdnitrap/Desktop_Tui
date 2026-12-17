@@ -19,6 +19,12 @@ pub struct SerializedMouseEvent {
     pub cols: u16,
     #[serde(default)]
     pub rows: u16,
+    /// Chrome offset: workspace_y (1 or 2).
+    #[serde(default)]
+    pub chrome_top: u16,
+    /// Chrome bottom rows: dock + hints if bottom (1 or 2).
+    #[serde(default)]
+    pub chrome_bottom: u16,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
