@@ -512,6 +512,7 @@ async fn handle_client(
                                     continue;
                                 }
                                 ClientMessage::Resize { cols, rows } => {
+                                    // If multiple clients send Resize, last one wins.
                                     let mut wm_guard = wm.lock().await;
                                     wm_guard.last_size = (cols.max(2), rows.max(2));
                                     let ws = wm_guard.active_workspace;
