@@ -79,6 +79,10 @@ pub enum ClientMessage {
     },
     /// Toggle floating state for a window
     ToggleFloat { window_id: String },
+    /// Grow the primary split ratio
+    GrowSplit,
+    /// Shrink the primary split ratio
+    ShrinkSplit,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -106,6 +110,10 @@ pub struct WorkspaceSnapshot {
     pub windows: Vec<WindowSnapshot>,
 }
 
+fn default_split_ratio() -> u8 {
+    5
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DaemonState {
     pub workspaces: Vec<WorkspaceSnapshot>,
@@ -116,6 +124,8 @@ pub struct DaemonState {
     pub scratch: Option<WindowSnapshot>,
     #[serde(default)]
     pub broadcast: bool,
+    #[serde(default = "default_split_ratio")]
+    pub split_ratio: u8,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

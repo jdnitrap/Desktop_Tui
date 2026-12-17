@@ -511,6 +511,23 @@ impl Client {
                     return Ok(());
                 }
 
+                // Split resize: Alt+Right and Alt+Left
+                if key.code == KeyCode::Right && key.modifiers.contains(crossterm::event::KeyModifiers::ALT) {
+                    let msg = ClientMessage::GrowSplit;
+                    let mut json = serde_json::to_string(&msg)?;
+                    json.push('\n');
+                    self.tx.send(json.into_bytes())?;
+                    return Ok(());
+                }
+
+                if key.code == KeyCode::Left && key.modifiers.contains(crossterm::event::KeyModifiers::ALT) {
+                    let msg = ClientMessage::ShrinkSplit;
+                    let mut json = serde_json::to_string(&msg)?;
+                    json.push('\n');
+                    self.tx.send(json.into_bytes())?;
+                    return Ok(());
+                }
+
                 self.send_key_to_daemon(key).await?;
             }
         }
@@ -843,6 +860,22 @@ impl Client {
                 if let Ok((cols, rows)) = crossterm::terminal::size() {
                     let _ = self.send_resize(cols, rows);
                 }
+                self.prefix_active = false;
+                self.mode = AppMode::Normal;
+            }
+            KeyCode::Char('>') => {
+                let msg = ClientMessage::GrowSplit;
+                let mut json = serde_json::to_string(&msg)?;
+                json.push('\n');
+                self.tx.send(json.into_bytes())?;
+                self.prefix_active = false;
+                self.mode = AppMode::Normal;
+            }
+            KeyCode::Char('<') => {
+                let msg = ClientMessage::ShrinkSplit;
+                let mut json = serde_json::to_string(&msg)?;
+                json.push('\n');
+                self.tx.send(json.into_bytes())?;
                 self.prefix_active = false;
                 self.mode = AppMode::Normal;
             }
@@ -1831,44 +1864,88 @@ impl Client {
             if n == 0 {
                 // No tiled windows, draw nothing
             } else if layout == "hsplit" && n >= 2 {
-                // Stack panes vertically with equal height
-                for (idx, window) in tiled_windows.iter().enumerate() {
-                    let h = workspace_area.height / n as u16;
-                    let y = workspace_area.y + idx as u16 * h;
-                    let height = if idx + 1 == n {
-                        workspace_area.y + workspace_area.height - y
-                    } else {
-                        h
-                    };
-                    let pane_area = Rect {
-                        x: workspace_area.x,
-                        y,
-                        width: workspace_area.width,
-                        height,
-                    };
-                    self.draw_pane_snapshot(f, pane_area, window, theme);
+                // Horizontal split layout
+                if n == 2 {
+                    // MVP: special case for 2 panes
+                    let pane0_height = workspace_area.height * state.split_ratio as u16 / 10;
+                    let pane1_height = workspace_area.height.saturating_sub(pane0_height);
+                    
+                    for (idx, window) in tiled_windows.iter().enumerate() {
+                        let (y, height) = if idx == 0 {
+                            (workspace_area.y, pane0_height)
+                        } else {
+                            (workspace_area.y + pane0_height, pane1_height)
+                        };
+                        let pane_area = Rect {
+                            x: workspace_area.x,
+                            y,
+                            width: workspace_area.width,
+                            height,
+                        };
+                        self.draw_pane_snapshot(f, pane_area, window, theme);
+                    }
+                } else {
+                    // Equal height rows for n > 2
+                    for (idx, window) in tiled_windows.iter().enumerate() {
+                        let h = workspace_area.height / n as u16;
+                        let y = workspace_area.y + idx as u16 * h;
+                        let height = if idx + 1 == n {
+                            workspace_area.y + workspace_area.height - y
+                        } else {
+                            h
+                        };
+                        let pane_area = Rect {
+                            x: workspace_area.x,
+                            y,
+                            width: workspace_area.width,
+                            height,
+                        };
+                        self.draw_pane_snapshot(f, pane_area, window, theme);
+                    }
                 }
             } else if layout == "vsplit" && n >= 2 {
-                // Equal width columns (remainder on last)
-                for (idx, window) in tiled_windows.iter().enumerate() {
-                    let w = workspace_area.width / n as u16;
-                    let x = workspace_area.x + idx as u16 * w;
-                    let width = if idx + 1 == n {
-                        workspace_area.x + workspace_area.width - x
-                    } else {
-                        w
-                    };
-                    let pane_area = Rect {
-                        x,
-                        y: workspace_area.y,
-                        width,
-                        height: workspace_area.height,
-                    };
-                    self.draw_pane_snapshot(f, pane_area, window, theme);
+                // Vertical split layout
+                if n == 2 {
+                    // MVP: special case for 2 panes
+                    let pane0_width = workspace_area.width * state.split_ratio as u16 / 10;
+                    let pane1_width = workspace_area.width.saturating_sub(pane0_width);
+                    
+                    for (idx, window) in tiled_windows.iter().enumerate() {
+                        let (x, width) = if idx == 0 {
+                            (workspace_area.x, pane0_width)
+                        } else {
+                            (workspace_area.x + pane0_width, pane1_width)
+                        };
+                        let pane_area = Rect {
+                            x,
+                            y: workspace_area.y,
+                            width,
+                            height: workspace_area.height,
+                        };
+                        self.draw_pane_snapshot(f, pane_area, window, theme);
+                    }
+                } else {
+                    // Equal width columns for n > 2
+                    for (idx, window) in tiled_windows.iter().enumerate() {
+                        let w = workspace_area.width / n as u16;
+                        let x = workspace_area.x + idx as u16 * w;
+                        let width = if idx + 1 == n {
+                            workspace_area.x + workspace_area.width - x
+                        } else {
+                            w
+                        };
+                        let pane_area = Rect {
+                            x,
+                            y: workspace_area.y,
+                            width,
+                            height: workspace_area.height,
+                        };
+                        self.draw_pane_snapshot(f, pane_area, window, theme);
+                    }
                 }
             } else if layout == "master" && n >= 2 {
-                // Master layout: focused window on left (60%), others stacked on right
-                let master_width = workspace_area.width * 3 / 5;
+                // Master layout: focused window on left (using split_ratio), others stacked on right
+                let master_width = workspace_area.width * state.split_ratio as u16 / 10;
                 let stack_width = workspace_area.width - master_width;
                 let focused_idx = tiled_windows.iter().position(|w| w.focused).unwrap_or(0);
 

@@ -36,6 +36,9 @@ pub struct WindowManager {
     pub last_size: (u16, u16),
     pub scratch: Option<ManagedWindow>,
     pub broadcast: bool,
+    /// Primary split ratio in tenths: 1..=9 meaning primary pane gets ratio/10 of the axis.
+    /// Default 5 (even) for vsplit/hsplit; 6 matches current master ~3/5 when layout is Master.
+    pub split_ratio: u8,
 }
 
 impl WindowManager {
@@ -52,6 +55,7 @@ impl WindowManager {
             last_size: (80, 24),
             scratch: None,
             broadcast: false,
+            split_ratio: 5,
         }
     }
 
@@ -199,18 +203,52 @@ impl WindowManager {
                 vec![(0, 0, width, height)]
             }
             TileLayout::VSplit if windows.len() >= 2 => {
-                let half_width = width / 2;
-                vec![
-                    (0, 0, half_width, height),
-                    (half_width, 0, width - half_width, height),
-                ]
+                let n = windows.len();
+                if n == 2 {
+                    let pane0_width = std::cmp::max(1, width * self.split_ratio as u16 / 10);
+                    let pane1_width = width.saturating_sub(pane0_width);
+                    vec![
+                        (0, 0, pane0_width, height),
+                        (pane0_width, 0, pane1_width, height),
+                    ]
+                } else {
+                    let w = width / n as u16;
+                    (0..n)
+                        .map(|i| {
+                            let x = i as u16 * w;
+                            let pw = if i + 1 == n {
+                                width.saturating_sub(x)
+                            } else {
+                                w
+                            };
+                            (x, 0, pw, height)
+                        })
+                        .collect()
+                }
             }
             TileLayout::HSplit if windows.len() >= 2 => {
-                let half_height = height / 2;
-                vec![
-                    (0, 0, width, half_height),
-                    (0, half_height, width, height - half_height),
-                ]
+                let n = windows.len();
+                if n == 2 {
+                    let pane0_height = std::cmp::max(1, height * self.split_ratio as u16 / 10);
+                    let pane1_height = height.saturating_sub(pane0_height);
+                    vec![
+                        (0, 0, width, pane0_height),
+                        (0, pane0_height, width, pane1_height),
+                    ]
+                } else {
+                    let h = height / n as u16;
+                    (0..n)
+                        .map(|i| {
+                            let y = i as u16 * h;
+                            let ph = if i + 1 == n {
+                                height.saturating_sub(y)
+                            } else {
+                                h
+                            };
+                            (0, y, width, ph)
+                        })
+                        .collect()
+                }
             }
             TileLayout::Monocle if !windows.is_empty() => {
                 if let Some(focused_idx) = windows.iter().position(|w| w.focused) {
@@ -231,7 +269,7 @@ impl WindowManager {
                 if windows.len() == 1 {
                     vec![(0, 0, width, height)]
                 } else if let Some(focused_idx) = windows.iter().position(|w| w.focused) {
-                    let master_width = std::cmp::max(2, width * 3 / 5);
+                    let master_width = std::cmp::max(2, width * self.split_ratio as u16 / 10);
                     let stack_width = width - master_width;
                     let stack_height_base = height / (windows.len() - 1) as u16;
                     
@@ -387,6 +425,14 @@ impl WindowManager {
             window.title = title;
             window.title_locked = true;
         }
+    }
+
+    pub fn grow_split(&mut self) {
+        self.split_ratio = (self.split_ratio + 1).min(9);
+    }
+
+    pub fn shrink_split(&mut self) {
+        self.split_ratio = self.split_ratio.saturating_sub(1).max(1);
     }
 }
 

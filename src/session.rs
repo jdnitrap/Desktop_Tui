@@ -27,10 +27,16 @@ pub struct SavedSession {
     pub theme: String,
     #[serde(default = "default_layout")]
     pub layout: String,
+    #[serde(default = "default_split_ratio")]
+    pub split_ratio: u8,
 }
 
 fn default_layout() -> String {
     "single".to_string()
+}
+
+fn default_split_ratio() -> u8 {
+    5
 }
 
 pub fn session_dir() -> Result<PathBuf> {
@@ -54,6 +60,7 @@ pub fn load_session() -> Result<SavedSession> {
             active_workspace: 0,
             theme: "night".to_string(),
             layout: "single".to_string(),
+            split_ratio: 5,
         });
     }
     let json = fs::read_to_string(path)?;
