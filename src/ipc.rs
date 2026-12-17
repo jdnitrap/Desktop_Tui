@@ -56,6 +56,8 @@ pub enum ClientMessage {
     ToggleBroadcast,
     /// Set the focused window's title
     SetWindowTitle { title: String },
+    /// Request scrollback history for copy mode
+    GetScrollback,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -103,6 +105,7 @@ pub enum DaemonMessage {
     Clipboard { text: String },
     Notification { text: String },
     NotifyAck,
+    Scrollback { lines: Vec<String> },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -137,6 +137,36 @@ impl AlacrittyVt {
         }).unwrap_or(false)
     }
 
+    /// All text lines from history top through the bottom of the screen (trim end spaces).
+    /// Uses `term.grid()` line range `topmost_line()..=bottommost_line()` (or equivalent).
+    pub fn history_text_lines(&self) -> Vec<String> {
+        use alacritty_terminal::index::Column;
+
+        let grid = self.term.grid();
+        let topmost_line = grid.topmost_line().0;
+        let bottommost_line = grid.bottommost_line().0;
+        let columns = grid.columns();
+
+        let mut lines = Vec::new();
+
+        for line_num in topmost_line..=bottommost_line {
+            let mut line = String::new();
+
+            for col in 0..columns {
+                let cell = &grid[alacritty_terminal::index::Line(line_num)][Column(col)];
+                line.push(cell.c);
+            }
+
+            while line.ends_with(' ') {
+                line.pop();
+            }
+
+            lines.push(line);
+        }
+
+        lines
+    }
+
     pub fn to_terminal_grid(&self) -> crate::terminal::TerminalGrid {
         use alacritty_terminal::vte::ansi::{Color, NamedColor};
         use alacritty_terminal::term::cell::Flags;
@@ -284,5 +314,17 @@ mod tests {
         vt.process_bytes(b"\x07");
         assert!(vt.take_bell());
         assert!(!vt.take_bell());
+    }
+
+    #[test]
+    fn history_text_includes_scrolled_lines() {
+        let mut vt = AlacrittyVt::new(20, 5);
+        // Feed more than 5 lines of text with newlines so history grows
+        for i in 0..20 {
+            vt.process_bytes(format!("line-{i}\n").as_bytes());
+        }
+        let lines = vt.history_text_lines();
+        assert!(lines.len() > 5, "expected history beyond viewport, got {}", lines.len());
+        assert!(lines.iter().any(|l| l.contains("line-0")) || lines.iter().any(|l| l.contains("line-1")));
     }
 }

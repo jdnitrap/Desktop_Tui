@@ -221,6 +221,10 @@ impl PtyPane {
         self.terminal.lock().ok().map(|t| t.take_bell()).unwrap_or(false)
     }
 
+    pub fn history_text_lines(&self) -> Vec<String> {
+        self.terminal.lock().ok().map(|t| t.history_text_lines()).unwrap_or_default()
+    }
+
     pub fn is_dead(&self) -> bool {
         self.dead
     }

@@ -732,7 +732,7 @@ pub fn draw_copy_mode(
 
     f.render_widget(Paragraph::new(out_lines), content);
     f.render_widget(
-        Paragraph::new("COPY  hjkl move · Space/v select · y/Enter yank · Esc")
+        Paragraph::new("COPY  hjkl move · PgUp/PgDn scroll · g/G first/last · Space/v select · y/Enter yank · Esc")
             .style(Theme::style_accent(theme)),
         footer,
     );

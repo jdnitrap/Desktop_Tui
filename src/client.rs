@@ -36,10 +36,13 @@ pub struct Client {
     clipboard_selected: usize,
     notification: Arc<Mutex<Option<crate::ui::Notification>>>,
     notification_log: Arc<Mutex<Vec<String>>>,
+    /// `None` until a `Scrollback` IPC reply arrives; then `Some(lines)`.
+    scrollback: Arc<Mutex<Option<Vec<String>>>>,
     copy_lines: Vec<String>,
     copy_cursor: (usize, usize),
     copy_anchor: Option<(usize, usize)>,
     copy_selecting: bool,
+    copy_pending_scrollback: bool,
     rename_input: String,
 }
 
@@ -89,6 +92,9 @@ impl Client {
         let notification_log = Arc::new(Mutex::new(Vec::new()));
         let notification_log_clone = notification_log.clone();
 
+        let scrollback = Arc::new(Mutex::new(None));
+        let scrollback_clone = scrollback.clone();
+
         // Spawn reader task
         tokio::spawn(async move {
             let mut reader = reader;
@@ -122,6 +128,11 @@ impl Client {
                                     if let Ok(mut log) = notification_log_clone.lock() {
                                         log.insert(0, text);
                                         log.truncate(30);
+                                    }
+                                }
+                                DaemonMessage::Scrollback { lines } => {
+                                    if let Ok(mut sb) = scrollback_clone.lock() {
+                                        *sb = Some(lines);
                                     }
                                 }
                                 _ => {}
@@ -194,10 +205,12 @@ impl Client {
             clipboard_selected: 0,
             notification,
             notification_log,
+            scrollback,
             copy_lines: Vec::new(),
             copy_cursor: (0, 0),
             copy_anchor: None,
             copy_selecting: false,
+            copy_pending_scrollback: false,
             rename_input: String::new(),
         })
     }
@@ -236,6 +249,21 @@ impl Client {
         let mut ticks_since_sync: u8 = 0;
         loop {
             terminal.draw(|f| self.draw(f))?;
+
+            // Load scrollback once the GetScrollback reply arrives (do not clear pending early).
+            if self.copy_pending_scrollback && self.mode == AppMode::CopyMode {
+                if let Ok(mut sb) = self.scrollback.lock() {
+                    if let Some(lines) = sb.take() {
+                        if !lines.is_empty() {
+                            self.copy_lines = lines;
+                            self.copy_cursor = (self.copy_lines.len().saturating_sub(1), 0);
+                            self.copy_anchor = None;
+                            self.copy_selecting = false;
+                        }
+                        self.copy_pending_scrollback = false;
+                    }
+                }
+            }
 
             if !self.running {
                 break;
@@ -714,6 +742,18 @@ impl Client {
         self.copy_cursor = (0, 0);
         self.copy_anchor = None;
         self.copy_selecting = false;
+
+        // Request scrollback history (clear any stale reply first)
+        if let Ok(mut sb) = self.scrollback.lock() {
+            *sb = None;
+        }
+        let msg = ClientMessage::GetScrollback;
+        if let Ok(mut json) = serde_json::to_string(&msg) {
+            json.push('\n');
+            let _ = self.tx.send(json.into_bytes());
+        }
+        self.copy_pending_scrollback = true;
+
         self.mode = AppMode::CopyMode;
     }
 
@@ -794,6 +834,31 @@ impl Client {
                 self.mode = AppMode::Normal;
                 self.copy_selecting = false;
                 self.copy_anchor = None;
+            }
+            KeyCode::PageUp => {
+                let (r, c) = self.copy_cursor;
+                let visible_rows = 10;
+                self.copy_cursor = clamp_cursor(&self.copy_lines, r.saturating_sub(visible_rows), c);
+            }
+            KeyCode::PageDown => {
+                let (r, c) = self.copy_cursor;
+                let visible_rows = 10;
+                self.copy_cursor = clamp_cursor(&self.copy_lines, r + visible_rows, c);
+            }
+            KeyCode::Char('u') if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) => {
+                let (r, c) = self.copy_cursor;
+                self.copy_cursor = clamp_cursor(&self.copy_lines, r.saturating_sub(10), c);
+            }
+            KeyCode::Char('d') if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) => {
+                let (r, c) = self.copy_cursor;
+                self.copy_cursor = clamp_cursor(&self.copy_lines, r + 10, c);
+            }
+            KeyCode::Char('g') => {
+                self.copy_cursor = clamp_cursor(&self.copy_lines, 0, 0);
+            }
+            KeyCode::Char('G') => {
+                let last_row = self.copy_lines.len().saturating_sub(1);
+                self.copy_cursor = clamp_cursor(&self.copy_lines, last_row, 0);
             }
             _ => {}
         }

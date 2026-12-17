@@ -379,7 +379,7 @@ async fn handle_client(
                                                         let focused_idx = wm_guard.workspaces[wm_guard.active_workspace].iter().position(|w| w.focused).unwrap_or(0);
                                                         (focused_idx, mouse.column + 1, mouse.row)
                                                     } else {
-                                                        let stack_w = ws_w - master_w;
+                                                        let _stack_w = ws_w - master_w;
                                                         let h = (ws_h / (n - 1) as u16).max(1);
                                                         let stack_row = mouse.row.saturating_sub(ws_y);
                                                         let idx_offset = (stack_row / h).min((n - 1) as u16 - 1) as usize;
@@ -441,7 +441,7 @@ async fn handle_client(
                                                     wm_guard.focus_window(idx);
                                                 }
                                             } else {
-                                                let stack_w = ws_w - master_w;
+                                                let _stack_w = ws_w - master_w;
                                                 let h = (ws_h / (n - 1) as u16).max(1);
                                                 let stack_row = mouse.row.saturating_sub(ws_y);
                                                 let idx_offset = (stack_row / h).min((n - 1) as u16 - 1) as usize;
@@ -571,6 +571,31 @@ async fn handle_client(
                                     let mut wm_guard = wm.lock().await;
                                     wm_guard.set_focused_title(title);
                                     drop(wm_guard);
+                                }
+                                ClientMessage::GetScrollback => {
+                                    let wm_guard = wm.lock().await;
+                                    let lines = if let Some(scratch) = &wm_guard.scratch {
+                                        if scratch.focused {
+                                            scratch.pty_pane.history_text_lines()
+                                        } else {
+                                            None.or_else(|| {
+                                                wm_guard.workspaces
+                                                    .get(wm_guard.active_workspace)
+                                                    .and_then(|ws| ws.iter().find(|w| w.focused))
+                                                    .map(|w| w.pty_pane.history_text_lines())
+                                            }).unwrap_or_default()
+                                        }
+                                    } else {
+                                        wm_guard.workspaces
+                                            .get(wm_guard.active_workspace)
+                                            .and_then(|ws| ws.iter().find(|w| w.focused))
+                                            .map(|w| w.pty_pane.history_text_lines())
+                                            .unwrap_or_default()
+                                    };
+                                    drop(wm_guard);
+                                    write_daemon_msg(&mut writer, &DaemonMessage::Scrollback { lines })
+                                        .await?;
+                                    continue;
                                 }
                             }
 
