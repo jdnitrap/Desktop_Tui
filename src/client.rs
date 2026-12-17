@@ -31,6 +31,7 @@ pub struct Client {
     all_apps: Vec<crate::config::App>,
     prefix_active: bool,
     switcher_selected: usize,
+    switcher_filter: String,
     clipboard_history: Arc<Mutex<Vec<String>>>,
     clipboard_selected: usize,
     notification: Arc<Mutex<Option<crate::ui::Notification>>>,
@@ -183,6 +184,7 @@ impl Client {
             all_apps,
             prefix_active: false,
             switcher_selected: 0,
+            switcher_filter: String::new(),
             clipboard_history,
             clipboard_selected: 0,
             notification,
@@ -339,7 +341,21 @@ impl Client {
             AppMode::Normal => {
                 if key.code == KeyCode::Tab && key.modifiers.contains(crossterm::event::KeyModifiers::ALT) {
                     self.mode = AppMode::Switcher;
-                    self.switcher_selected = 0;
+                    self.switcher_filter.clear();
+                    // Select the currently focused window in the flat overview list.
+                    let state = self.state.lock().unwrap();
+                    let mut selected = 0usize;
+                    let mut i = 0usize;
+                    for (ws_idx, ws) in state.workspaces.iter().enumerate() {
+                        for window in &ws.windows {
+                            if ws_idx == state.active_workspace && window.focused {
+                                selected = i;
+                            }
+                            i += 1;
+                        }
+                    }
+                    drop(state);
+                    self.switcher_selected = selected;
                     return Ok(());
                 }
 
@@ -608,39 +624,101 @@ impl Client {
         }
         drop(state);
 
+        // Calculate filtered indices
+        let filter_lower = self.switcher_filter.to_lowercase();
+        let filtered_indices: Vec<usize> = entries
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, (ws_idx, win_idx))| {
+                let state = self.state.lock().unwrap();
+                if let Some(ws) = state.workspaces.get(*ws_idx) {
+                    if let Some(window) = ws.windows.get(*win_idx) {
+                        if filter_lower.is_empty() || window.title.to_lowercase().contains(&filter_lower) {
+                            return Some(idx);
+                        }
+                    }
+                }
+                None
+            })
+            .collect();
+
         match key.code {
-            KeyCode::Tab => {
-                if !entries.is_empty() {
-                    self.switcher_selected = (self.switcher_selected + 1) % entries.len();
+            KeyCode::Tab | KeyCode::Down => {
+                if !filtered_indices.is_empty() {
+                    if self.switcher_selected >= filtered_indices.len() {
+                        self.switcher_selected = 0;
+                    } else {
+                        self.switcher_selected = (self.switcher_selected + 1) % filtered_indices.len();
+                    }
                 }
             }
-            KeyCode::BackTab => {
-                if !entries.is_empty() {
-                    self.switcher_selected = if self.switcher_selected == 0 {
-                        entries.len() - 1
+            KeyCode::BackTab | KeyCode::Up => {
+                if !filtered_indices.is_empty() {
+                    if self.switcher_selected >= filtered_indices.len() {
+                        self.switcher_selected = filtered_indices.len() - 1;
                     } else {
-                        self.switcher_selected - 1
-                    };
+                        self.switcher_selected = if self.switcher_selected == 0 {
+                            filtered_indices.len() - 1
+                        } else {
+                            self.switcher_selected - 1
+                        };
+                    }
+                }
+            }
+            KeyCode::Char('j') => {
+                if !filtered_indices.is_empty() {
+                    if self.switcher_selected >= filtered_indices.len() {
+                        self.switcher_selected = 0;
+                    } else {
+                        self.switcher_selected = (self.switcher_selected + 1) % filtered_indices.len();
+                    }
+                }
+            }
+            KeyCode::Char('k') => {
+                if !filtered_indices.is_empty() {
+                    if self.switcher_selected >= filtered_indices.len() {
+                        self.switcher_selected = filtered_indices.len() - 1;
+                    } else {
+                        self.switcher_selected = if self.switcher_selected == 0 {
+                            filtered_indices.len() - 1
+                        } else {
+                            self.switcher_selected - 1
+                        };
+                    }
                 }
             }
             KeyCode::Enter => {
-                if self.switcher_selected < entries.len() {
-                    let (workspace_idx, window_idx) = entries[self.switcher_selected];
-                    if let Ok(mut s) = self.state.lock() {
-                        s.active_workspace = workspace_idx;
+                if self.switcher_selected < filtered_indices.len() {
+                    let entry_idx = filtered_indices[self.switcher_selected];
+                    if let Some((workspace_idx, window_idx)) = entries.get(entry_idx) {
+                        if let Ok(mut s) = self.state.lock() {
+                            s.active_workspace = *workspace_idx;
+                        }
+                        let msg = ClientMessage::FocusWindow {
+                            workspace_idx: *workspace_idx,
+                            window_idx: *window_idx,
+                        };
+                        let mut json = serde_json::to_string(&msg)?;
+                        json.push('\n');
+                        self.tx.send(json.into_bytes())?;
                     }
-                    let msg = ClientMessage::FocusWindow {
-                        workspace_idx,
-                        window_idx,
-                    };
-                    let mut json = serde_json::to_string(&msg)?;
-                    json.push('\n');
-                    self.tx.send(json.into_bytes())?;
                 }
                 self.mode = AppMode::Normal;
+                self.switcher_filter.clear();
+                self.switcher_selected = 0;
             }
-            KeyCode::Esc => {
+            KeyCode::Esc | KeyCode::Char('q') => {
                 self.mode = AppMode::Normal;
+                self.switcher_filter.clear();
+                self.switcher_selected = 0;
+            }
+            KeyCode::Backspace => {
+                self.switcher_filter.pop();
+                self.switcher_selected = 0;
+            }
+            KeyCode::Char(c) if !key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::ALT) => {
+                self.switcher_filter.push(c);
+                self.switcher_selected = 0;
             }
             _ => {}
         }
@@ -839,6 +917,90 @@ impl Client {
             return Ok(());
         }
 
+        // Switcher click outside panel to close, or click a row to focus
+        if self.mode == AppMode::Switcher {
+            if matches!(
+                mouse.kind,
+                crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)
+            ) {
+                let panel = ui::switcher_panel_rect(Rect {
+                    x: 0,
+                    y: 0,
+                    width: cols,
+                    height: rows,
+                });
+                if mouse.column >= panel.x
+                    && mouse.column < panel.x + panel.width
+                    && mouse.row >= panel.y
+                    && mouse.row < panel.y + panel.height
+                {
+                    // Click inside panel - calculate which row was clicked
+                    let rel_row = (mouse.row - panel.y) as usize;
+                    let header_rows = if self.switcher_filter.is_empty() { 0 } else { 2 };
+                    let footer_rows = 2;
+                    let content_rows = (panel.height as usize).saturating_sub(header_rows + footer_rows);
+                    
+                    if rel_row > header_rows && rel_row < header_rows + content_rows {
+                        let list_row = rel_row - header_rows - 1;
+                        
+                        // Calculate filtered indices
+                        let state = self.state.lock().unwrap();
+                        let mut entries: Vec<(usize, usize)> = Vec::new();
+                        for (ws_idx, ws) in state.workspaces.iter().enumerate() {
+                            for (win_idx, _) in ws.windows.iter().enumerate() {
+                                entries.push((ws_idx, win_idx));
+                            }
+                        }
+                        drop(state);
+                        
+                        let filter_lower = self.switcher_filter.to_lowercase();
+                        let filtered_indices: Vec<usize> = entries
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(idx, (ws_idx, win_idx))| {
+                                let state = self.state.lock().unwrap();
+                                if let Some(ws) = state.workspaces.get(*ws_idx) {
+                                    if let Some(window) = ws.windows.get(*win_idx) {
+                                        if filter_lower.is_empty() || window.title.to_lowercase().contains(&filter_lower) {
+                                            return Some(idx);
+                                        }
+                                    }
+                                }
+                                None
+                            })
+                            .collect();
+                        
+                        if list_row < filtered_indices.len() {
+                            let entry_idx = filtered_indices[list_row];
+                            if let Some((workspace_idx, window_idx)) = entries.get(entry_idx) {
+                                if let Ok(mut s) = self.state.lock() {
+                                    s.active_workspace = *workspace_idx;
+                                }
+                                let msg = ClientMessage::FocusWindow {
+                                    workspace_idx: *workspace_idx,
+                                    window_idx: *window_idx,
+                                };
+                                let mut json = serde_json::to_string(&msg)?;
+                                json.push('\n');
+                                self.tx.send(json.into_bytes())?;
+                            }
+                        }
+                        self.mode = AppMode::Normal;
+                        self.switcher_filter.clear();
+                        self.switcher_selected = 0;
+                    }
+                    return Ok(());
+                } else {
+                    // Click outside: close
+                    self.mode = AppMode::Normal;
+                    self.switcher_filter.clear();
+                    self.switcher_selected = 0;
+                    return Ok(());
+                }
+            }
+            return Ok(());
+        }
+
         // NotificationCenter click outside panel to close
         if self.mode == AppMode::NotificationCenter {
             if matches!(
@@ -963,7 +1125,12 @@ impl Client {
             _ => ThemeMode::Night,
         };
 
-        ui::draw_status_bar(f, status_bar_area, theme);
+        let status_mode = if self.prefix_active {
+            AppMode::Prefix
+        } else {
+            self.mode
+        };
+        ui::draw_status_bar(f, status_bar_area, status_mode, theme);
 
         let workspace_height = size.height.saturating_sub(2);
         let workspace_area = Rect {
@@ -1077,13 +1244,35 @@ impl Client {
             }
             AppMode::Switcher => {
                 let state = self.state.lock().unwrap();
-                let windows: Vec<String> = state
-                    .workspaces
-                    .iter()
-                    .flat_map(|ws| ws.windows.iter().map(|w| w.title.clone()))
-                    .collect();
+                let mut all_entries = Vec::new();
+                for (ws_idx, ws) in state.workspaces.iter().enumerate() {
+                    for (win_idx, window) in ws.windows.iter().enumerate() {
+                        all_entries.push(ui::SwitcherEntry {
+                            workspace_idx: ws_idx,
+                            window_idx: win_idx,
+                            title: window.title.clone(),
+                            focused: window.focused,
+                            attention: window.attention,
+                        });
+                    }
+                }
                 drop(state);
-                ui::draw_switcher(f, size, &windows, self.switcher_selected, theme);
+
+                // Calculate filtered indices
+                let filter_lower = self.switcher_filter.to_lowercase();
+                let filtered_indices: Vec<usize> = all_entries
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, entry)| {
+                        if filter_lower.is_empty() || entry.title.to_lowercase().contains(&filter_lower) {
+                            Some(idx)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+
+                ui::draw_switcher(f, size, &all_entries, &filtered_indices, self.switcher_selected, &self.switcher_filter, theme);
             }
             AppMode::SystemInfo => {
                 ui::draw_system_info(f, size, theme);

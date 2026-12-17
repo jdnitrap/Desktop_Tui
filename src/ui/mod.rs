@@ -35,7 +35,16 @@ impl Notification {
     }
 }
 
-pub fn draw_status_bar(f: &mut Frame, area: Rect, theme: ThemeMode) {
+#[derive(Debug, Clone)]
+pub struct SwitcherEntry {
+    pub workspace_idx: usize,
+    pub window_idx: usize,
+    pub title: String,
+    pub focused: bool,
+    pub attention: bool,
+}
+
+pub fn draw_status_bar(f: &mut Frame, area: Rect, mode: AppMode, theme: ThemeMode) {
     use chrono::Local;
 
     let now = Local::now();
@@ -80,6 +89,22 @@ pub fn draw_status_bar(f: &mut Frame, area: Rect, theme: ThemeMode) {
         status_text.push_str("| ");
         status_text.push_str(&chips.join(" | "));
         status_text.push(' ');
+    }
+
+    // Add mode hint chip before truncation
+    let mode_hint = match mode {
+        AppMode::Normal => "",
+        AppMode::Prefix => " | PREFIX",
+        AppMode::Launcher => " | LAUNCH",
+        AppMode::Switcher => " | OVERVIEW",
+        AppMode::SystemInfo => " | INFO",
+        AppMode::Tray => " | TRAY",
+        AppMode::ClipboardHistory => " | CLIP",
+        AppMode::NotificationCenter => " | NOTIFY",
+        AppMode::ConfirmExit => " | EXIT",
+    };
+    if !mode_hint.is_empty() {
+        status_text.push_str(mode_hint);
     }
 
     // Keep within the bar width (truncate with ellipsis).
@@ -511,9 +536,23 @@ pub fn draw_prefix_hint(f: &mut Frame, area: Rect, theme: ThemeMode) {
     f.render_widget(paragraph, inner);
 }
 
-pub fn draw_switcher(f: &mut Frame, area: Rect, windows: &[String], selected: usize, theme: ThemeMode) {
-    let list_width = 50_u16;
-    let list_height = (windows.len().min(10) as u16) + 4;
+pub fn switcher_panel_rect(full: Rect) -> Rect {
+    let width = 64_u16.min(full.width.saturating_sub(4)).max(30);
+    let height = ((full.height as usize).min(18) as u16) + 4;
+    let x = (full.width.saturating_sub(width)) / 2;
+    let y = (full.height.saturating_sub(height)) / 2;
+    Rect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+pub fn draw_switcher(f: &mut Frame, area: Rect, entries: &[SwitcherEntry], filtered_indices: &[usize], selected_filtered_idx: usize, filter: &str, theme: ThemeMode) {
+    let list_width = 64_u16.min(area.width.saturating_sub(4));
+    let max_height = entries.len().min(18) as u16;
+    let list_height = (max_height + 4).min(area.height.saturating_sub(2));
 
     let list_x = (area.width.saturating_sub(list_width)) / 2;
     let list_y = (area.height.saturating_sub(list_height)) / 2;
@@ -527,7 +566,7 @@ pub fn draw_switcher(f: &mut Frame, area: Rect, windows: &[String], selected: us
 
     let block = Block::default()
         .borders(Borders::ALL)
-        .title(" Windows (Alt+Tab) ")
+        .title(" ◇ Overview ")
         .border_style(Theme::style_accent(theme))
         .style(Theme::style_panel(theme));
 
@@ -536,21 +575,60 @@ pub fn draw_switcher(f: &mut Frame, area: Rect, windows: &[String], selected: us
 
     let inner = block.inner(list_area);
 
-    let items: Vec<ListItem> = windows
-        .iter()
-        .enumerate()
-        .map(|(idx, item)| {
-            let style = if idx == selected {
-                Theme::style_button_active(theme)
-            } else {
-                Theme::style_button_inactive(theme)
-            };
-            ListItem::new(format!("  {}", item)).style(style)
-        })
-        .collect();
+    let mut lines = Vec::new();
 
-    let list = List::new(items);
-    f.render_widget(list, inner);
+    // Add filter display if active
+    if !filter.is_empty() {
+        let filter_line = format!("Filter: {}", filter);
+        lines.push(Line::raw(filter_line).style(Theme::style_accent(theme)));
+        lines.push(Line::raw(""));
+    }
+
+    // Build list items from filtered entries
+    for (filtered_idx, &entry_idx) in filtered_indices.iter().enumerate() {
+        if entry_idx >= entries.len() {
+            continue;
+        }
+        
+        let entry = &entries[entry_idx];
+        let focus_mark = if entry.focused {
+            "●"
+        } else if entry.attention {
+            "!"
+        } else {
+            "○"
+        };
+
+        let ws_label = format!("ws{}", entry.workspace_idx + 1);
+        
+        // Truncate title to fit
+        let max_title_len = (inner.width as usize).saturating_sub(ws_label.len() + 8);
+        let title = if entry.title.len() > max_title_len {
+            format!("{}…", entry.title.chars().take(max_title_len.saturating_sub(1)).collect::<String>())
+        } else {
+            entry.title.clone()
+        };
+
+        let row_text = format!("  {}  {}  {}", ws_label, focus_mark, title);
+        
+        let style = if filtered_idx == selected_filtered_idx {
+            Theme::style_button_active(theme)
+        } else {
+            Theme::style_button_inactive(theme)
+        };
+        
+        lines.push(Line::raw(row_text).style(style));
+    }
+
+    // Add footer with help text
+    lines.push(Line::raw(""));
+    lines.push(Line::raw("Tab/↓ next · Shift+Tab/↑ prev · Enter focus · Esc · type to filter").style(Theme::style_accent(theme)));
+
+    let paragraph = Paragraph::new(lines)
+        .style(Theme::style_text(theme))
+        .alignment(Alignment::Left);
+    
+    f.render_widget(paragraph, inner);
 }
 
 pub fn draw_dock(
