@@ -1160,6 +1160,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                             is_gui: w.is_gui,
                             float_ox: w.float_ox,
                             float_oy: w.float_oy,
+                            gui_preview: w.gui_preview.clone(),
                         }
                     } else {
                         WindowSnapshot {
@@ -1174,6 +1175,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                             is_gui: w.is_gui,
                             float_ox: w.float_ox,
                             float_oy: w.float_oy,
+                            gui_preview: w.gui_preview.clone(),
                         }
                     }
                 })
@@ -1210,6 +1212,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                 is_gui: s.is_gui,
                 float_ox: s.float_ox,
                 float_oy: s.float_oy,
+                gui_preview: s.gui_preview.clone(),
             }
         } else {
             WindowSnapshot {
@@ -1224,6 +1227,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                 is_gui: s.is_gui,
                 float_ox: s.float_ox,
                 float_oy: s.float_oy,
+                gui_preview: s.gui_preview.clone(),
             }
         }
     });

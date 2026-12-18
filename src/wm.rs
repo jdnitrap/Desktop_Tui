@@ -1,5 +1,9 @@
+use crate::apps::{grim_capture, parse_png_size, preview_from_png_size};
 use crate::pty::PtyPane;
 use anyhow::Result;
+use std::fs;
+use std::path::PathBuf;
+use std::time::Duration;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +35,7 @@ pub struct ManagedWindow {
     pub gui_pid: Option<u32>,
     pub float_ox: Option<i16>,
     pub float_oy: Option<i16>,
+    pub gui_preview: Option<Vec<String>>,
 }
 
 pub struct WindowManager {
@@ -140,6 +145,7 @@ impl WindowManager {
             gui_pid: None,
             float_ox: None,
             float_oy: None,
+            gui_preview: None,
         });
         self.update_layout();
     }
@@ -409,6 +415,7 @@ impl WindowManager {
                 gui_pid: None,
                 float_ox: None,
                 float_oy: None,
+                gui_preview: None,
             });
         }
         Ok(())
@@ -473,6 +480,7 @@ impl WindowManager {
 
     /// Placeholder pane for a nested/external GUI (not a real app PTY).
     /// Uses a tiny sleep PTY so tiling/paint keep working; marks `is_gui` + `gui_pid`.
+    /// Attempts to capture a screenshot with grim and store a text preview.
     pub async fn spawn_gui_placeholder(&mut self, title: &str, pid: u32) -> Result<()> {
         let label = if title.is_empty() {
             format!("gui:{}", pid)
@@ -480,7 +488,7 @@ impl WindowManager {
             title.to_string()
         };
         let script = format!(
-            "printf '%s\\n' '[gui] {}' 'pid {}' '(no framebuffer embed yet)'; exec sleep infinity",
+            "printf '%s\\n' '[gui] {}' 'pid {}' '(snapshot pending)'; exec sleep infinity",
             label.replace('\'', ""),
             pid
         );
@@ -491,11 +499,30 @@ impl WindowManager {
             None,
         )
         .await?;
+
+        let mut preview = None;
+        if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
+            let png_path = PathBuf::from(&runtime_dir)
+                .join(format!("dtui_gui_capture_{}.png", pid));
+
+            tokio::time::sleep(Duration::from_millis(300)).await;
+
+            if let Ok(()) = grim_capture(&png_path) {
+                if let Ok(png_data) = fs::read(&png_path) {
+                    if let Some((width, height)) = parse_png_size(&png_data) {
+                        preview = Some(preview_from_png_size(width, height));
+                    }
+                }
+                let _ = fs::remove_file(&png_path);
+            }
+        }
+
         if let Some(w) = self.workspaces[self.active_workspace].last_mut() {
             w.is_gui = true;
             w.gui_pid = Some(pid);
             w.command = format!("gui:{}", label);
             w.title_locked = true;
+            w.gui_preview = preview;
         }
         Ok(())
     }

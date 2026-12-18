@@ -120,6 +120,8 @@ pub struct WindowSnapshot {
     pub float_ox: Option<i16>,
     #[serde(default)]
     pub float_oy: Option<i16>,
+    #[serde(default)]
+    pub gui_preview: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

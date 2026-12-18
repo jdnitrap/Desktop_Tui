@@ -49,7 +49,7 @@ See `README.md`, `docs/LAYOUTS.md`, `docs/PLUGIN_ABI.md`, `CHANGELOG.md`.
 | Layout | Per-workspace layouts + optional `default_layout` + `split_ratio` | Drag edges/float done in WM; see Float/tiles |
 | Float / tiles | Toggle, hit-test, keyboard ratio, **float drag** + **tile-edge drag** | Multi-edge / free float size still limited |
 | Graphics | Detect + halfblock preview | No real pixel decode / in-grid blit |
-| GUI | cage or labwc nested + placeholder window | No DRM embed; weston detect-only |
+| GUI | cage or labwc nested + placeholder window + **grim snapshot** | No DRM embed; weston detect-only |
 | Web | State + WS + **read-only `/api/grid`** snapshot | No full remote attach / binary graphics stream |
 | gpm | `--features gpm` `/dev/gpmdata` | Needs `gpm -R` |
 | Session | Titles/cwd/float/layout/ratio | Fresh processes only |

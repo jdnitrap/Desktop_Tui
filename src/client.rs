@@ -2242,7 +2242,24 @@ impl Client {
         let inner = block.inner(content_area);
         f.render_widget(block, content_area);
 
-        if let Some(grid) = &window.grid {
+        if window.is_gui && window.gui_preview.as_ref().map(|v| !v.is_empty()).unwrap_or(false) {
+            if let Some(preview_lines) = &window.gui_preview {
+                let lines: Vec<ratatui::text::Line> = preview_lines
+                    .iter()
+                    .take(inner.height as usize)
+                    .map(|line| {
+                        ratatui::text::Line::raw(line.to_string())
+                            .style(crate::theme::Theme::style_text(theme))
+                            .alignment(ratatui::prelude::Alignment::Center)
+                    })
+                    .collect();
+
+                let paragraph = ratatui::widgets::Paragraph::new(lines)
+                    .style(crate::theme::Theme::style_text(theme))
+                    .alignment(ratatui::prelude::Alignment::Center);
+                f.render_widget(paragraph, inner);
+            }
+        } else if let Some(grid) = &window.grid {
             let lines: Vec<ratatui::text::Line> = grid
                 .rows
                 .iter()
