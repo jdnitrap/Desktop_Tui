@@ -64,6 +64,8 @@ pub struct Config {
     pub hints_position: String,
     #[serde(default)]
     pub default_layout: Option<String>,
+    #[serde(default)]
+    pub web_token: Option<String>,
 }
 
 fn default_hints() -> bool {
@@ -84,6 +86,7 @@ impl Default for Config {
             hints: true,
             hints_position: "bottom".to_string(),
             default_layout: None,
+            web_token: None,
         }
     }
 }

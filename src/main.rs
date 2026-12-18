@@ -820,24 +820,41 @@ async fn scan_graphics_command() -> Result<()> {
 #[cfg(feature = "web")]
 async fn web_command(args: Vec<String>) -> Result<()> {
     let mut port: u16 = 7700;
+    let mut token_cli: Option<String> = None;
     let mut i = 2;
+
     while i < args.len() {
         match args[i].as_str() {
             "--port" => {
                 if i + 1 >= args.len() {
-                    eprintln!("usage: desktop-tui web [--port PORT]");
+                    eprintln!("usage: desktop-tui web [--port PORT] [--token TOKEN]");
                     std::process::exit(2);
                 }
                 port = args[i + 1].parse()?;
                 i += 2;
             }
+            "--token" => {
+                if i + 1 >= args.len() {
+                    eprintln!("usage: desktop-tui web [--port PORT] [--token TOKEN]");
+                    std::process::exit(2);
+                }
+                token_cli = Some(args[i + 1].clone());
+                i += 2;
+            }
             _ => {
-                eprintln!("usage: desktop-tui web [--port PORT]");
+                eprintln!("usage: desktop-tui web [--port PORT] [--token TOKEN]");
                 std::process::exit(2);
             }
         }
     }
-    web::serve(port).await?;
+
+    let config_token = config::Config::load().ok().and_then(|c| c.web_token);
+
+    let token = token_cli
+        .or_else(|| env::var("DTUI_WEB_TOKEN").ok())
+        .or(config_token);
+
+    web::serve(port, token).await?;
     Ok(())
 }
 
@@ -845,13 +862,14 @@ async fn web_command(args: Vec<String>) -> Result<()> {
 async fn web_inject_command(args: Vec<String>) -> Result<()> {
     let mut port: u16 = 7700;
     let mut json_msg: Option<String> = None;
+    let mut token_cli: Option<String> = None;
     let mut i = 2;
-    
+
     while i < args.len() {
         match args[i].as_str() {
             "--port" => {
                 if i + 1 >= args.len() {
-                    eprintln!("usage: desktop-tui web-inject --port PORT --json '<JSON>'");
+                    eprintln!("usage: desktop-tui web-inject --port PORT [--token TOKEN] --json '<JSON>'");
                     std::process::exit(2);
                 }
                 port = args[i + 1].parse()?;
@@ -859,33 +877,55 @@ async fn web_inject_command(args: Vec<String>) -> Result<()> {
             }
             "--json" => {
                 if i + 1 >= args.len() {
-                    eprintln!("usage: desktop-tui web-inject --port PORT --json '<JSON>'");
+                    eprintln!("usage: desktop-tui web-inject --port PORT [--token TOKEN] --json '<JSON>'");
                     std::process::exit(2);
                 }
                 json_msg = Some(args[i + 1].clone());
                 i += 2;
             }
+            "--token" => {
+                if i + 1 >= args.len() {
+                    eprintln!("usage: desktop-tui web-inject --port PORT [--token TOKEN] --json '<JSON>'");
+                    std::process::exit(2);
+                }
+                token_cli = Some(args[i + 1].clone());
+                i += 2;
+            }
             _ => {
-                eprintln!("usage: desktop-tui web-inject --port PORT --json '<JSON>'");
+                eprintln!("usage: desktop-tui web-inject --port PORT [--token TOKEN] --json '<JSON>'");
                 std::process::exit(2);
             }
         }
     }
-    
+
     let json_msg = json_msg.ok_or_else(|| anyhow::anyhow!("--json argument required"))?;
-    
-    let url = format!("ws://127.0.0.1:{}/ws", port);
+
+    let token = token_cli
+        .or_else(|| env::var("DTUI_WEB_TOKEN").ok());
+
+    let mut url = format!("ws://127.0.0.1:{}/ws", port);
+    if let Some(ref tok) = token {
+        let encoded_token = tok.chars().map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' || c == '~' {
+                c.to_string()
+            } else {
+                format!("%{:02X}", c as u8)
+            }
+        }).collect::<String>();
+        url.push_str(&format!("?token={}", encoded_token));
+    }
+
     let (ws_stream, _) = tokio_tungstenite::connect_async(&url).await?;
     let (mut sender, mut receiver) = ws_stream.split();
-    
+
     sender.send(tokio_tungstenite::tungstenite::Message::Text(json_msg)).await?;
-    
+
     if let Some(msg) = receiver.next().await {
         if let Ok(tokio_tungstenite::tungstenite::Message::Text(text)) = msg {
             println!("{}", text);
         }
     }
-    
+
     Ok(())
 }
 

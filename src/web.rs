@@ -5,13 +5,16 @@ use axum::{
     response::IntoResponse,
     routing::get,
     Router,
-    http::StatusCode,
+    http::{StatusCode, HeaderMap, Request},
     Json,
-    extract::{ws::{WebSocket, WebSocketUpgrade}, Query},
+    extract::{ws::{WebSocket, WebSocketUpgrade}, Query, State},
+    middleware::{self, Next},
+    body::Body,
 };
 use serde_json::json;
 use serde::Deserialize;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use futures_util::{sink::SinkExt, stream::StreamExt};
@@ -23,14 +26,97 @@ pub struct GridQuery {
     window_id: Option<String>,
 }
 
-pub async fn serve(port: u16) -> Result<()> {
+fn percent_decode_token(encoded: &str) -> String {
+    let mut result = String::new();
+    let mut chars = encoded.chars();
+    while let Some(c) = chars.next() {
+        if c == '%' {
+            let hex: String = chars.by_ref().take(2).collect();
+            if let Ok(byte) = u8::from_str_radix(&hex, 16) {
+                result.push(byte as char);
+            } else {
+                result.push('%');
+                result.push_str(&hex);
+            }
+        } else if c == '+' {
+            result.push(' ');
+        } else {
+            result.push(c);
+        }
+    }
+    result
+}
+
+fn check_auth(required_token: &Option<String>, headers: &HeaderMap, query_token: Option<String>) -> bool {
+    if required_token.is_none() || required_token.as_ref().unwrap().is_empty() {
+        return true;
+    }
+
+    let required = required_token.as_ref().unwrap();
+
+    if let Some(query_tok) = query_token {
+        if query_tok == *required {
+            return true;
+        }
+    }
+
+    if let Some(auth_header) = headers.get("Authorization") {
+        if let Ok(auth_str) = auth_header.to_str() {
+            if auth_str.starts_with("Bearer ") {
+                let provided_token = &auth_str[7..];
+                return provided_token == required;
+            }
+        }
+    }
+    false
+}
+
+async fn auth_middleware(
+    State(token): State<Arc<Option<String>>>,
+    req: Request<Body>,
+    next: Next,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    let path = req.uri().path();
+    let headers = req.headers().clone();
+
+    let query_token = req.uri().query().and_then(|q| {
+        for param in q.split('&') {
+            if let Some((key, value)) = param.split_once('=') {
+                if key == "token" || key == "access_token" {
+                    let decoded = percent_decode_token(value);
+                    return Some(decoded);
+                }
+            }
+        }
+        None
+    });
+
+    if path == "/health" || path == "/" {
+        return Ok(next.run(req).await);
+    }
+
+    if !check_auth(&token, &headers, query_token) {
+        return Err((StatusCode::UNAUTHORIZED, Json(json!({"error": "unauthorized"}))));
+    }
+
+    Ok(next.run(req).await)
+}
+
+pub async fn serve(port: u16, token: Option<String>) -> Result<()> {
+    let token_state = Arc::new(token);
+
     let app = Router::new()
         .route("/health", get(health_handler))
         .route("/api/state", get(state_handler))
         .route("/api/grid", get(grid_handler))
         .route("/ws", get(ws_handler))
         .route("/ws/grid", get(ws_grid_handler))
-        .route("/", get(index_handler));
+        .route("/", get(index_handler))
+        .layer(middleware::from_fn_with_state(
+            token_state.clone(),
+            auth_middleware,
+        ))
+        .with_state(token_state);
 
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let listener = tokio::net::TcpListener::bind(&addr).await?;

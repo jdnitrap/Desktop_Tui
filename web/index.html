@@ -53,7 +53,13 @@
   <h1>desktop-tui</h1>
   
   <div class="form-section">
-    <h2>Remote Control</h2>
+    <h2>Auth & Control</h2>
+    <label>
+      Token:
+      <input type="password" id="tokenInput" placeholder="Optional token" style="width: 200px;">
+      <button onclick="saveToken()">Save</button>
+    </label>
+    <br><br>
     <label>
       Workspace:
       <input type="number" id="workspace" min="0" max="9" value="1">
@@ -84,6 +90,28 @@
     let selectedWindowId = '';
     let wsGridSocket = null;
     let liveWSEnabled = false;
+    let token = '';
+
+    const saveToken = () => {
+      token = document.getElementById('tokenInput').value;
+      sessionStorage.setItem('dtui_token', token);
+      console.log('Token saved to sessionStorage');
+    };
+
+    const loadToken = () => {
+      token = sessionStorage.getItem('dtui_token') || '';
+      if (token) {
+        document.getElementById('tokenInput').value = token;
+      }
+    };
+
+    const getAuthHeaders = () => {
+      const headers = {};
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+      return headers;
+    };
 
     const closeWSGrid = () => {
       if (wsGridSocket) {
@@ -97,8 +125,17 @@
 
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const port = window.location.port || (window.location.protocol === 'https:' ? 443 : 80);
-      const windowIdParam = selectedWindowId ? `?window_id=${encodeURIComponent(selectedWindowId)}` : '';
-      const url = `${protocol}//127.0.0.1:${port}/ws/grid${windowIdParam}`;
+      let url = `${protocol}//127.0.0.1:${port}/ws/grid`;
+      const params = [];
+      if (selectedWindowId) {
+        params.push(`window_id=${encodeURIComponent(selectedWindowId)}`);
+      }
+      if (token) {
+        params.push(`token=${encodeURIComponent(token)}`);
+      }
+      if (params.length > 0) {
+        url += '?' + params.join('&');
+      }
 
       wsGridSocket = new WebSocket(url);
 
@@ -141,7 +178,7 @@
 
     const updateWindowSelector = async () => {
       try {
-        const res = await fetch('/api/state');
+        const res = await fetch('/api/state', { headers: getAuthHeaders() });
         const data = await res.json();
         const select = document.getElementById('windowSelect');
         const currentValue = select.value;
@@ -180,7 +217,7 @@
 
     const fetchState = async () => {
       try {
-        const res = await fetch('/api/state');
+        const res = await fetch('/api/state', { headers: getAuthHeaders() });
         const data = await res.json();
         const lines = [];
         lines.push(`active_workspace: ${data.active_workspace}`);
@@ -208,7 +245,7 @@
         const url = selectedWindowId
           ? `/api/grid?window_id=${encodeURIComponent(selectedWindowId)}`
           : '/api/grid';
-        const res = await fetch(url);
+        const res = await fetch(url, { headers: getAuthHeaders() });
         const data = await res.json();
         const lines = [];
         lines.push(`window: ${data.window_id} (${data.title || '(untitled)'})`);
@@ -282,6 +319,7 @@
       }
     });
 
+    loadToken();
     fetchState();
     fetchGrid();
     setInterval(fetchState, 2000);

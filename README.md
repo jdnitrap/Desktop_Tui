@@ -187,7 +187,12 @@ desktop-tui web
 
 # Or specify a custom port
 desktop-tui web --port 8080
+
+# Optional Bearer token (CLI > DTUI_WEB_TOKEN env > config.toml web_token)
+desktop-tui web --port 8080 --token SECRET
 ```
+
+When a token is set, `/api/*`, `/ws`, and `/ws/grid` require `Authorization: Bearer SECRET` or `?token=SECRET` (for WebSocket clients). `/health` and `/` stay open. With no token, behavior is unchanged (open on 127.0.0.1).
 
 **Endpoints:**
 - `GET /health` — `200 ok` (always available)
@@ -195,7 +200,7 @@ desktop-tui web --port 8080
 - `GET /api/grid` — JSON snapshot of focused window's PTY grid (read-only text content, cols, rows); optional `?window_id=UUID` for a specific window (404 if missing)
 - `GET /ws` — WebSocket endpoint for remote control (send ClientMessage JSON, receive DaemonMessage responses)
 - `GET /ws/grid` — WebSocket push of PTY grid snapshots (~500ms); optional `?window_id=UUID` (same JSON as `/api/grid`)
-- `GET /` — HTML page with state display, grid snapshot (optional Live WS grid), and remote launch form
+- `GET /` — HTML page with state display, grid snapshot (optional Live WS grid), token field, and remote launch form
 
 **Remote Control via WebSocket:**
 
@@ -210,6 +215,9 @@ Use `web-inject` CLI tool to send messages to a running web server:
 ```bash
 # Switch to workspace 1
 desktop-tui web-inject --port 7700 --json '{"SwitchWorkspace":1}'
+
+# With auth (appends ?token= on the WS upgrade URL)
+desktop-tui web-inject --port 7700 --token SECRET --json '{"SwitchWorkspace":1}'
 
 # Launch bash in workspace 1
 desktop-tui web-inject --port 7700 --json '{"Launch":{"command":"bash","args":[],"workspace":1,"title":null}}'
