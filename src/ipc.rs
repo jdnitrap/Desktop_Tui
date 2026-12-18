@@ -151,6 +151,8 @@ pub struct DaemonState {
     pub broadcast: bool,
     #[serde(default = "default_split_ratio")]
     pub split_ratio: u8,
+    #[serde(default)]
+    pub stack_weights: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1874,14 +1874,36 @@ impl Client {
                         self.draw_pane_snapshot(f, pane_area, window, theme);
                     }
                 } else {
-                    // Equal height rows for n > 2
-                    for (idx, window) in tiled_windows.iter().enumerate() {
-                        let h = workspace_area.height / n as u16;
-                        let y = workspace_area.y + idx as u16 * h;
-                        let height = if idx + 1 == n {
+                    // For n >= 3: pane0 uses split_ratio, rest split by stack_weights
+                    let pane0_height = workspace_area.height * state.split_ratio as u16 / 10;
+                    let remaining_height = workspace_area.height.saturating_sub(pane0_height);
+                    let remaining_n = n - 1;
+
+                    let weights = if state.stack_weights.len() == remaining_n && state.stack_weights.iter().all(|w| *w > 0) {
+                        state.stack_weights.clone()
+                    } else {
+                        vec![1u8; remaining_n]
+                    };
+                    let total_weight: u32 = weights.iter().map(|w| *w as u32).sum();
+
+                    // Draw pane 0
+                    let pane_area = Rect {
+                        x: workspace_area.x,
+                        y: workspace_area.y,
+                        width: workspace_area.width,
+                        height: pane0_height,
+                    };
+                    self.draw_pane_snapshot(f, pane_area, tiled_windows[0], theme);
+
+                    // Draw remaining panes
+                    let mut y = workspace_area.y + pane0_height;
+                    for i in 1..n {
+                        let stack_idx = i - 1;
+                        let weight = weights.get(stack_idx).copied().unwrap_or(1) as u32;
+                        let height = if i + 1 == n {
                             workspace_area.y + workspace_area.height - y
                         } else {
-                            h
+                            ((remaining_height as u32 * weight / total_weight).max(1)) as u16
                         };
                         let pane_area = Rect {
                             x: workspace_area.x,
@@ -1889,7 +1911,8 @@ impl Client {
                             width: workspace_area.width,
                             height,
                         };
-                        self.draw_pane_snapshot(f, pane_area, window, theme);
+                        self.draw_pane_snapshot(f, pane_area, tiled_windows[i], theme);
+                        y += height;
                     }
                 }
             } else if layout == "vsplit" && n >= 2 {
@@ -1914,14 +1937,36 @@ impl Client {
                         self.draw_pane_snapshot(f, pane_area, window, theme);
                     }
                 } else {
-                    // Equal width columns for n > 2
-                    for (idx, window) in tiled_windows.iter().enumerate() {
-                        let w = workspace_area.width / n as u16;
-                        let x = workspace_area.x + idx as u16 * w;
-                        let width = if idx + 1 == n {
+                    // For n >= 3: pane0 uses split_ratio, rest split by stack_weights
+                    let pane0_width = workspace_area.width * state.split_ratio as u16 / 10;
+                    let remaining_width = workspace_area.width.saturating_sub(pane0_width);
+                    let remaining_n = n - 1;
+
+                    let weights = if state.stack_weights.len() == remaining_n && state.stack_weights.iter().all(|w| *w > 0) {
+                        state.stack_weights.clone()
+                    } else {
+                        vec![1u8; remaining_n]
+                    };
+                    let total_weight: u32 = weights.iter().map(|w| *w as u32).sum();
+
+                    // Draw pane 0
+                    let pane_area = Rect {
+                        x: workspace_area.x,
+                        y: workspace_area.y,
+                        width: pane0_width,
+                        height: workspace_area.height,
+                    };
+                    self.draw_pane_snapshot(f, pane_area, tiled_windows[0], theme);
+
+                    // Draw remaining panes
+                    let mut x = workspace_area.x + pane0_width;
+                    for i in 1..n {
+                        let stack_idx = i - 1;
+                        let weight = weights.get(stack_idx).copied().unwrap_or(1) as u32;
+                        let width = if i + 1 == n {
                             workspace_area.x + workspace_area.width - x
                         } else {
-                            w
+                            ((remaining_width as u32 * weight / total_weight).max(1)) as u16
                         };
                         let pane_area = Rect {
                             x,
@@ -1929,7 +1974,8 @@ impl Client {
                             width,
                             height: workspace_area.height,
                         };
-                        self.draw_pane_snapshot(f, pane_area, window, theme);
+                        self.draw_pane_snapshot(f, pane_area, tiled_windows[i], theme);
+                        x += width;
                     }
                 }
             } else if layout == "master" && n >= 2 {

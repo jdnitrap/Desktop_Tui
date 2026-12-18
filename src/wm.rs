@@ -64,7 +64,11 @@ pub struct WindowManager {
     /// Primary split ratio in tenths: 1..=9 meaning primary pane gets ratio/10 of the axis.
     /// Default 5 (even) for vsplit/hsplit; 6 matches current master ~3/5 when layout is Master.
     pub split_ratio: u8,
+    /// Ratios for subdividing the area after the primary split among panes 1..n-1.
+    /// Empty → equal split among remaining. Values are relative weights (u8 ≥1).
+    pub stack_weights: Vec<u8>,
     pub edge_drag_active: bool,
+    pub edge_drag_divider: Option<usize>,
     pub last_mouse_col: u16,
     pub last_mouse_row: u16,
     pub float_resize_edge: Option<FloatEdge>,
@@ -86,7 +90,9 @@ impl WindowManager {
             scratch: None,
             broadcast: false,
             split_ratio: 5,
+            stack_weights: Vec::new(),
             edge_drag_active: false,
+            edge_drag_divider: None,
             last_mouse_col: 0,
             last_mouse_row: 0,
             float_resize_edge: None,
@@ -255,18 +261,31 @@ impl WindowManager {
                         (pane0_width, 0, pane1_width, height),
                     ]
                 } else {
-                    let w = width / n as u16;
-                    (0..n)
-                        .map(|i| {
-                            let x = i as u16 * w;
-                            let pw = if i + 1 == n {
-                                width.saturating_sub(x)
-                            } else {
-                                w
-                            };
-                            (x, 0, pw, height)
-                        })
-                        .collect()
+                    let pane0_width = std::cmp::max(1, width * self.split_ratio as u16 / 10);
+                    let remaining_width = width.saturating_sub(pane0_width);
+                    let remaining_n = n - 1;
+
+                    let weights = if self.stack_weights.len() == remaining_n {
+                        self.stack_weights.clone()
+                    } else {
+                        vec![1u8; remaining_n]
+                    };
+                    let total_weight: u32 = weights.iter().map(|w| *w as u32).sum();
+
+                    let mut result = vec![(0, 0, pane0_width, height)];
+                    let mut x = pane0_width;
+                    for i in 1..n {
+                        let stack_idx = i - 1;
+                        let weight = weights.get(stack_idx).copied().unwrap_or(1) as u32;
+                        let pw = if i + 1 == n {
+                            width.saturating_sub(x)
+                        } else {
+                            ((remaining_width as u32 * weight / total_weight).max(1)) as u16
+                        };
+                        result.push((x, 0, pw, height));
+                        x += pw;
+                    }
+                    result
                 }
             }
             TileLayout::HSplit if windows.len() >= 2 => {
@@ -279,22 +298,29 @@ impl WindowManager {
                         (0, pane0_height, width, pane1_height),
                     ]
                 } else {
-                    // For 3+ windows: first pane uses split_ratio, rest divide remaining height
                     let pane0_height = std::cmp::max(1, height * self.split_ratio as u16 / 10);
                     let remaining_height = height.saturating_sub(pane0_height);
                     let remaining_n = n - 1;
-                    let stack_h = remaining_height / remaining_n as u16;
+
+                    let weights = if self.stack_weights.len() == remaining_n {
+                        self.stack_weights.clone()
+                    } else {
+                        vec![1u8; remaining_n]
+                    };
+                    let total_weight: u32 = weights.iter().map(|w| *w as u32).sum();
 
                     let mut result = vec![(0, 0, width, pane0_height)];
+                    let mut y = pane0_height;
                     for i in 1..n {
                         let stack_idx = i - 1;
-                        let y = pane0_height + stack_idx as u16 * stack_h;
+                        let weight = weights.get(stack_idx).copied().unwrap_or(1) as u32;
                         let ph = if i + 1 == n {
                             height.saturating_sub(y)
                         } else {
-                            stack_h
+                            ((remaining_height as u32 * weight / total_weight).max(1)) as u16
                         };
                         result.push((0, y, width, ph));
+                        y += ph;
                     }
                     result
                 }
@@ -656,39 +682,167 @@ impl WindowManager {
         ws_y: u16,
         ws_w: u16,
         ws_h: u16,
-    ) -> bool {
+    ) -> Option<usize> {
         let windows = &self.workspaces[self.active_workspace];
         let tiled_count = windows.iter().filter(|w| !w.is_floating).count();
         if tiled_count < 2 {
-            return false;
+            return None;
         }
         match self.layout {
-            TileLayout::VSplit if tiled_count == 2 => {
-                let pane0_width = std::cmp::max(1, ws_w * self.split_ratio as u16 / 10);
-                let divider_x = ws_x + pane0_width;
-                col >= divider_x.saturating_sub(1) && col <= divider_x.saturating_add(1) && row >= ws_y && row < ws_y + ws_h
+            TileLayout::VSplit if tiled_count >= 2 => {
+                if tiled_count == 2 {
+                    let pane0_width = std::cmp::max(1, ws_w * self.split_ratio as u16 / 10);
+                    let divider_x = ws_x + pane0_width;
+                    if col >= divider_x.saturating_sub(1) && col <= divider_x.saturating_add(1) && row >= ws_y && row < ws_y + ws_h {
+                        return Some(0);
+                    }
+                } else {
+                    let n = tiled_count;
+                    let pane0_width = std::cmp::max(1, ws_w * self.split_ratio as u16 / 10);
+                    let remaining_width = ws_w.saturating_sub(pane0_width);
+                    let remaining_n = n - 1;
+
+                    let weights = if self.stack_weights.len() == remaining_n {
+                        self.stack_weights.clone()
+                    } else {
+                        vec![1u8; remaining_n]
+                    };
+                    let total_weight: u32 = weights.iter().map(|w| *w as u32).sum();
+
+                    let divider0_x = ws_x + pane0_width;
+                    if col >= divider0_x.saturating_sub(1) && col <= divider0_x.saturating_add(1) && row >= ws_y && row < ws_y + ws_h {
+                        return Some(0);
+                    }
+
+                    let mut x = pane0_width;
+                    for i in 1..remaining_n {
+                        let weight = weights.get(i - 1).copied().unwrap_or(1) as u32;
+                        let pw = ((remaining_width as u32 * weight / total_weight).max(1)) as u16;
+                        x += pw;
+                        let divider_x = ws_x + x;
+                        if col >= divider_x.saturating_sub(1) && col <= divider_x.saturating_add(1) && row >= ws_y && row < ws_y + ws_h {
+                            return Some(i);
+                        }
+                    }
+                }
+                None
             }
             TileLayout::HSplit if tiled_count >= 2 => {
-                // Always use split_ratio for the first pane
-                let pane0_height = std::cmp::max(1, ws_h * self.split_ratio as u16 / 10);
-                let divider_y = ws_y + pane0_height;
-                row >= divider_y.saturating_sub(1) && row <= divider_y.saturating_add(1) && col >= ws_x && col < ws_x + ws_w
+                if tiled_count == 2 {
+                    let pane0_height = std::cmp::max(1, ws_h * self.split_ratio as u16 / 10);
+                    let divider_y = ws_y + pane0_height;
+                    if row >= divider_y.saturating_sub(1) && row <= divider_y.saturating_add(1) && col >= ws_x && col < ws_x + ws_w {
+                        return Some(0);
+                    }
+                } else {
+                    let n = tiled_count;
+                    let pane0_height = std::cmp::max(1, ws_h * self.split_ratio as u16 / 10);
+                    let remaining_height = ws_h.saturating_sub(pane0_height);
+                    let remaining_n = n - 1;
+
+                    let weights = if self.stack_weights.len() == remaining_n {
+                        self.stack_weights.clone()
+                    } else {
+                        vec![1u8; remaining_n]
+                    };
+                    let total_weight: u32 = weights.iter().map(|w| *w as u32).sum();
+
+                    let divider0_y = ws_y + pane0_height;
+                    if row >= divider0_y.saturating_sub(1) && row <= divider0_y.saturating_add(1) && col >= ws_x && col < ws_x + ws_w {
+                        return Some(0);
+                    }
+
+                    let mut y = pane0_height;
+                    for i in 1..remaining_n {
+                        let weight = weights.get(i - 1).copied().unwrap_or(1) as u32;
+                        let ph = ((remaining_height as u32 * weight / total_weight).max(1)) as u16;
+                        y += ph;
+                        let divider_y = ws_y + y;
+                        if row >= divider_y.saturating_sub(1) && row <= divider_y.saturating_add(1) && col >= ws_x && col < ws_x + ws_w {
+                            return Some(i);
+                        }
+                    }
+                }
+                None
             }
             TileLayout::Master if tiled_count >= 2 => {
                 let master_width = std::cmp::max(2, ws_w * self.split_ratio as u16 / 10);
                 let divider_x = ws_x + master_width;
-                col >= divider_x.saturating_sub(1) && col <= divider_x.saturating_add(1) && row >= ws_y && row < ws_y + ws_h
+                if col >= divider_x.saturating_sub(1) && col <= divider_x.saturating_add(1) && row >= ws_y && row < ws_y + ws_h {
+                    return Some(0);
+                }
+                None
             }
-            _ => false,
+            _ => None,
         }
     }
 
     pub fn handle_mouse_drag_edge(&mut self, col: u16, row: u16, ws_x: u16, ws_y: u16, ws_w: u16, ws_h: u16) {
-        let new_ratio = match self.layout {
-            TileLayout::HSplit => split_ratio_from_pointer(row, ws_y, ws_h),
-            _ => split_ratio_from_pointer(col, ws_x, ws_w),
+        let divider_idx = match self.edge_drag_divider {
+            Some(idx) => idx,
+            None => return,
         };
-        self.split_ratio = new_ratio;
+
+        let windows = &self.workspaces[self.active_workspace];
+        let tiled_count = windows.iter().filter(|w| !w.is_floating).count();
+
+        if divider_idx == 0 {
+            let new_ratio = match self.layout {
+                TileLayout::HSplit => split_ratio_from_pointer(row, ws_y, ws_h),
+                _ => split_ratio_from_pointer(col, ws_x, ws_w),
+            };
+            self.split_ratio = new_ratio;
+        } else {
+            let pane_idx = divider_idx;
+            if pane_idx >= tiled_count {
+                return;
+            }
+
+            if self.stack_weights.len() != tiled_count - 1 {
+                self.stack_weights = vec![1u8; tiled_count - 1];
+            }
+
+            if pane_idx == 0 || pane_idx >= self.stack_weights.len() + 1 {
+                return;
+            }
+
+            let stack_idx_before = pane_idx - 1;
+            let stack_idx_after = pane_idx;
+
+            if stack_idx_after >= self.stack_weights.len() {
+                return;
+            }
+
+            match self.layout {
+                TileLayout::HSplit => {
+                    let pane0_height = std::cmp::max(1, ws_h * self.split_ratio as u16 / 10);
+                    let remaining_height = ws_h.saturating_sub(pane0_height);
+
+                    let pos_in_stack = row.saturating_sub(ws_y + pane0_height);
+                    let pane_before_height = pos_in_stack.max(1);
+                    let pane_after_height = remaining_height.saturating_sub(pos_in_stack).max(1);
+
+                    self.stack_weights[stack_idx_before] = pane_before_height as u8;
+                    if stack_idx_after < self.stack_weights.len() {
+                        self.stack_weights[stack_idx_after] = pane_after_height as u8;
+                    }
+                }
+                TileLayout::VSplit => {
+                    let pane0_width = std::cmp::max(1, ws_w * self.split_ratio as u16 / 10);
+                    let remaining_width = ws_w.saturating_sub(pane0_width);
+
+                    let pos_in_stack = col.saturating_sub(ws_x + pane0_width);
+                    let pane_before_width = pos_in_stack.max(1);
+                    let pane_after_width = remaining_width.saturating_sub(pos_in_stack).max(1);
+
+                    self.stack_weights[stack_idx_before] = pane_before_width as u8;
+                    if stack_idx_after < self.stack_weights.len() {
+                        self.stack_weights[stack_idx_after] = pane_after_width as u8;
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 }
 

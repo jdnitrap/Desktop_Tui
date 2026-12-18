@@ -39,6 +39,8 @@ pub struct SavedSession {
     pub workspace_layouts: Vec<String>,
     #[serde(default = "default_split_ratio")]
     pub split_ratio: u8,
+    #[serde(default)]
+    pub stack_weights: Vec<u8>,
 }
 
 fn default_layout() -> String {
@@ -76,6 +78,7 @@ pub fn load_session() -> Result<SavedSession> {
             layout: "single".to_string(),
             workspace_layouts: vec!["single".to_string(); 4],
             split_ratio: 5,
+            stack_weights: Vec::new(),
         });
     }
     let json = fs::read_to_string(path)?;

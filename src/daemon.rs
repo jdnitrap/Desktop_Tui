@@ -104,6 +104,7 @@ impl Daemon {
         }
         wm.switch_workspace(session.active_workspace);
         wm.split_ratio = session.split_ratio;
+        wm.stack_weights = session.stack_weights.clone();
         wm.layout = wm.active_layout();
 
         // Clear saved session after successful restore to avoid duplicates on next start
@@ -115,6 +116,7 @@ impl Daemon {
                 layout: "single".into(),
                 workspace_layouts: vec!["single".to_string(); 4],
                 split_ratio: session.split_ratio,
+                stack_weights: session.stack_weights.clone(),
             };
             let _ = save_session(&empty_session);
         }
@@ -587,7 +589,7 @@ async fn handle_client(
                                     if mouse.kind == "Drag" && in_workspace && mouse.button == 0 {
                                         let dx = mouse.column as i16 - wm_guard.last_mouse_col as i16;
                                         let dy = mouse.row as i16 - wm_guard.last_mouse_row as i16;
-                                        if wm_guard.edge_drag_active {
+                                        if wm_guard.edge_drag_divider.is_some() {
                                             wm_guard.handle_mouse_drag_edge(mouse.column, mouse.row, ws_x, ws_y, ws_w, ws_h);
                                         } else if let Some(edge) = wm_guard.float_resize_edge {
                                             let ws_idx = wm_guard.active_workspace;
@@ -677,6 +679,7 @@ async fn handle_client(
 
                                     if mouse.kind == "Up" && in_workspace && mouse.button == 0 {
                                         wm_guard.edge_drag_active = false;
+                                        wm_guard.edge_drag_divider = None;
                                         wm_guard.float_resize_edge = None;
                                         drop(wm_guard);
                                         let state = make_daemon_state(&wm, &theme).await;
@@ -686,8 +689,9 @@ async fn handle_client(
 
                                     let mut float_resize_activated = false;
                                     if mouse.kind == "Down" && in_workspace && mouse.button == 0 {
-                                        if wm_guard.get_edge_drag_hit(mouse.column, mouse.row, ws_x, ws_y, ws_w, ws_h) {
+                                        if let Some(divider_idx) = wm_guard.get_edge_drag_hit(mouse.column, mouse.row, ws_x, ws_y, ws_w, ws_h) {
                                             wm_guard.edge_drag_active = true;
+                                            wm_guard.edge_drag_divider = Some(divider_idx);
                                         }
 
                                         let ws_idx = wm_guard.active_workspace;
@@ -1342,6 +1346,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
         scratch,
         broadcast: wm.broadcast,
         split_ratio: wm.split_ratio,
+        stack_weights: wm.stack_weights.clone(),
     }
 }
 
@@ -1495,6 +1500,7 @@ async fn save_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
         },
         workspace_layouts,
         split_ratio: wm.split_ratio,
+        stack_weights: wm.stack_weights.clone(),
     };
 
     save_session(&session)?;
