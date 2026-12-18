@@ -761,6 +761,13 @@ fn gui_launch_dry_run(args: &[String]) -> Result<()> {
             }
             println!();
         }
+        apps::gui_launch::GuiBackend::Nested { ref compositor } if compositor == "labwc" => {
+            let argv = apps::gui_launch::labwc_command_line(command, &launch_args.to_vec());
+            for part in argv {
+                print!("{} ", part);
+            }
+            println!();
+        }
         apps::gui_launch::GuiBackend::Nested { .. } => {
             println!("unavailable");
         }

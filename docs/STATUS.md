@@ -49,7 +49,7 @@ See `README.md`, `docs/LAYOUTS.md`, `docs/PLUGIN_ABI.md`, `CHANGELOG.md`.
 | Layout | Per-workspace layouts + optional `default_layout` + `split_ratio` | Drag edges/float done in WM; see Float/tiles |
 | Float / tiles | Toggle, hit-test, keyboard ratio, **float drag** + **tile-edge drag** | Multi-edge / free float size still limited |
 | Graphics | Detect + halfblock preview | No real pixel decode / in-grid blit |
-| GUI | cage + placeholder window | No DRM embed; labwc/weston detect-only |
+| GUI | cage or labwc nested + placeholder window | No DRM embed; weston detect-only |
 | Web | State + WS + **read-only `/api/grid`** snapshot | No full remote attach / binary graphics stream |
 | gpm | `--features gpm` `/dev/gpmdata` | Needs `gpm -R` |
 | Session | Titles/cwd/float/layout/ratio | Fresh processes only |
@@ -67,12 +67,12 @@ See `README.md`, `docs/LAYOUTS.md`, `docs/PLUGIN_ABI.md`, `CHANGELOG.md`.
 
 ---
 
-## Current stretch — Polish & depth (Yacking)
+## Stretch — Polish & depth (Yacking) — **complete**
 
 1. ~~Per-workspace layouts + `default_layout`~~ (done)
 2. ~~Float drag-move **and** tile-edge drag resize~~ (done)
 3. ~~Web read-only grid/PTY snapshot~~ (done)
-4. labwc nested spawn (and/or grim→preview)
+4. ~~labwc nested spawn~~ (done)
 
 ---
 

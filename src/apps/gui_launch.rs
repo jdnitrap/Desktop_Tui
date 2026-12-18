@@ -87,12 +87,30 @@ pub fn spawn_gui(command: &str, args: &[String]) -> Result<(String, Option<u32>)
                 Some(pid),
             ))
         }
+        GuiBackend::Nested { ref compositor } if compositor == "labwc" => {
+            let cmd_parts = labwc_command_line(command, args);
+            let mut cmd = Command::new(&cmd_parts[0]);
+            for part in &cmd_parts[1..] {
+                cmd.arg(part);
+            }
+            let child = cmd
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .map_err(|e| format!("Failed to spawn labwc: {}", e))?;
+            let pid = child.id();
+            Ok((
+                format!("Started {} via labwc (pid {})", command, pid),
+                Some(pid),
+            ))
+        }
         GuiBackend::Nested { compositor } => Err(format!(
-            "Found {} but nested spawn supports cage only in this slice. Set WAYLAND_DISPLAY/DISPLAY or install cage.",
+            "Found {} but nested spawn supports cage and labwc only. Set WAYLAND_DISPLAY/DISPLAY or install cage/labwc.",
             compositor
         )),
         GuiBackend::Unavailable => Err(
-            "No graphical display. Install cage for nested GUI or set WAYLAND_DISPLAY/DISPLAY."
+            "No graphical display. Install cage/labwc for nested GUI or set WAYLAND_DISPLAY/DISPLAY."
                 .to_string(),
         ),
     }
@@ -112,6 +130,26 @@ pub fn cage_command_line(cmd: &str, args: &[String]) -> Vec<String> {
     let mut result = vec!["cage".to_string(), "--".to_string(), cmd.to_string()];
     result.extend(args.iter().cloned());
     result
+}
+
+fn shell_quote_for_single_quotes(s: &str) -> String {
+    s.replace("'", "'\"'\"'")
+}
+
+pub fn labwc_command_line(command: &str, args: &[String]) -> Vec<String> {
+    let mut parts = vec![command.to_string()];
+    parts.extend(args.iter().cloned());
+
+    let quoted_parts: Vec<String> = parts
+        .iter()
+        .map(|s| format!("'{}'", shell_quote_for_single_quotes(s)))
+        .collect();
+
+    vec![
+        "labwc".to_string(),
+        "-s".to_string(),
+        format!("exec {}", quoted_parts.join(" ")),
+    ]
 }
 
 #[cfg(test)]
@@ -142,6 +180,42 @@ mod tests {
         assert_eq!(
             cage_command_line("firefox", &["-private".to_string()]),
             vec!["cage", "--", "firefox", "-private"]
+        );
+    }
+
+    #[test]
+    fn test_shell_quote_for_single_quotes() {
+        assert_eq!(shell_quote_for_single_quotes("hello"), "hello");
+        assert_eq!(shell_quote_for_single_quotes("hello'world"), "hello'\"'\"'world");
+        assert_eq!(
+            shell_quote_for_single_quotes("it's"),
+            "it'\"'\"'s"
+        );
+        assert_eq!(
+            shell_quote_for_single_quotes("'quoted'"),
+            "'\"'\"'quoted'\"'\"'"
+        );
+    }
+
+    #[test]
+    fn test_labwc_command_line() {
+        assert_eq!(
+            labwc_command_line("xterm", &[]),
+            vec!["labwc", "-s", "exec 'xterm'"]
+        );
+        assert_eq!(
+            labwc_command_line("xterm", &["-e".to_string(), "bash".to_string()]),
+            vec!["labwc", "-s", "exec 'xterm' '-e' 'bash'"]
+        );
+        // Test with space in arg
+        assert_eq!(
+            labwc_command_line("echo", &["hello world".to_string()]),
+            vec!["labwc", "-s", "exec 'echo' 'hello world'"]
+        );
+        // Test with single quote in arg
+        assert_eq!(
+            labwc_command_line("echo", &["it's".to_string()]),
+            vec!["labwc", "-s", "exec 'echo' 'it'\"'\"'s'"]
         );
     }
 }

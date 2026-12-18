@@ -382,7 +382,7 @@ kind = "pty"
 
 Declarative apps appear first in the launcher (`/` or `Ctrl+Space`). The `kind` field controls how the app is launched:
 - `pty` — Runs inside a new PTY window (default for terminals/CLI tools)
-- `gui` — Spawns on an existing Wayland/X11 display when `WAYLAND_DISPLAY`/`DISPLAY` is set; otherwise tries nested **cage** (`cage -- <app>`). Inspect with `desktop-tui gui-backend` / `gui-launch --dry-run`. labwc/weston are detected but not auto-spawned yet. Does not embed the GUI inside a PTY.
+- `gui` — Spawns on an existing Wayland/X11 display when `WAYLAND_DISPLAY`/`DISPLAY` is set; otherwise tries nested **cage** or **labwc** (`labwc -s 'exec <app>'`). Inspect with `desktop-tui gui-backend` / `gui-launch --dry-run`. weston is detected but not auto-spawned. Does not embed the GUI inside a PTY.
 - `shell` — Same launch path as `pty` today (reserved for future shell-job semantics)
 
 If Home Manager is used, set `programs.desktop-tui.apps` to generate `~/.config/desktop-tui/apps.d/hm-apps.toml` (merged first).
