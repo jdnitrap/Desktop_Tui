@@ -68,21 +68,25 @@ impl Daemon {
                 had_saved_windows = true;
                 wm.switch_workspace(ws_idx);
                 for window in &workspace.windows {
-                    let cmd = if window.command.is_empty() {
-                        std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string())
+                    let spawn_ok = if window.is_gui {
+                        // Restore GUI placeholder
+                        let pid = window.gui_pid.unwrap_or(1);
+                        wm.spawn_gui_placeholder(&window.title, pid).await.is_ok()
                     } else {
-                        window.command.clone()
+                        // Regular shell spawn
+                        let cmd = if window.command.is_empty() {
+                            std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string())
+                        } else {
+                            window.command.clone()
+                        };
+                        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
+                        let args = vec!["-c".to_string(), cmd.clone()];
+                        let cwd_path = window.cwd.as_ref().map(std::path::Path::new);
+                        let cwd = cwd_path.filter(|p| p.is_dir());
+                        wm.spawn_window_command_in(&window.title, &shell, &args, cwd).await.is_ok()
                     };
-                    // Saved command is a single cmdline string; run via shell -c for restore.
-                    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
-                    let args = vec!["-c".to_string(), cmd.clone()];
-                    let cwd_path = window.cwd.as_ref().map(std::path::Path::new);
-                    let cwd = cwd_path.filter(|p| p.is_dir());
-                    if wm
-                        .spawn_window_command_in(&window.title, &shell, &args, cwd)
-                        .await
-                        .is_ok()
-                    {
+                    
+                    if spawn_ok {
                         if window.title_locked {
                             if let Some(w) = wm.workspaces[ws_idx].last_mut() {
                                 w.title_locked = true;
@@ -1472,6 +1476,8 @@ async fn save_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                     float_oy: w.float_oy,
                     float_w: w.float_w,
                     float_h: w.float_h,
+                    is_gui: w.is_gui,
+                    gui_pid: w.gui_pid,
                 })
                 .collect(),
         })
