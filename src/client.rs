@@ -532,11 +532,21 @@ impl Client {
     async fn confirm_launcher_selection(&mut self) -> Result<()> {
         if let Some(app) = self.launcher_matches.get(self.launcher_selected) {
             if app.kind == crate::config::AppKind::Gui {
-                let result = crate::apps::gui_launch::spawn_gui(&app.command, &app.args);
-                let msg = match result {
-                    Ok(msg) => msg,
-                    Err(msg) => msg,
+                let (msg, pid) = match crate::apps::gui_launch::spawn_gui(&app.command, &app.args)
+                {
+                    Ok((msg, pid)) => (msg, pid),
+                    Err(msg) => (msg, None),
                 };
+                if let Some(pid) = pid {
+                    let ipc = ClientMessage::SpawnGuiPlaceholder {
+                        title: app.name.clone(),
+                        pid,
+                        workspace: None,
+                    };
+                    let mut json = serde_json::to_string(&ipc)?;
+                    json.push('\n');
+                    self.tx.send(json.into_bytes())?;
+                }
                 if let Ok(mut n) = self.notification.lock() {
                     *n = Some(crate::ui::Notification::new(msg.clone()));
                 }

@@ -169,7 +169,7 @@ impl Daemon {
             }
         });
 
-        // Spawn graphics detection polling task
+        // Spawn graphics detection + GUI reap polling task
         let notify_tx_graphics = notify_tx.clone();
         let wm_graphics = self.wm.clone();
         let mut graphics_shutdown = shutdown_tx.subscribe();
@@ -178,6 +178,7 @@ impl Daemon {
                 tokio::select! {
                     _ = tokio::time::sleep(Duration::from_millis(500)) => {
                         let mut wm = wm_graphics.lock().await;
+                        let _ = wm.reap_dead_gui_windows();
                         for workspace in &mut wm.workspaces {
                             for window in workspace {
                                 if let Ok(detected) = window.pty_pane.graphics_detected.lock() {
@@ -977,6 +978,34 @@ async fn handle_client(
                                     }
                                     drop(wm_guard);
                                 }
+                                ClientMessage::SpawnGuiPlaceholder {
+                                    title,
+                                    pid,
+                                    workspace,
+                                } => {
+                                    let mut wm_guard = wm.lock().await;
+                                    if let Some(ws) = workspace {
+                                        if ws < wm_guard.workspaces.len() {
+                                            wm_guard.switch_workspace(ws);
+                                        }
+                                    }
+                                    if let Err(e) =
+                                        wm_guard.spawn_gui_placeholder(&title, pid).await
+                                    {
+                                        drop(wm_guard);
+                                        write_daemon_msg(
+                                            &mut writer,
+                                            &DaemonMessage::Error(format!(
+                                                "SpawnGuiPlaceholder failed: {}",
+                                                e
+                                            )),
+                                        )
+                                        .await?;
+                                        line.clear();
+                                        continue;
+                                    }
+                                    drop(wm_guard);
+                                }
                             }
 
                             let state = make_daemon_state(&wm, &theme).await;
@@ -1052,6 +1081,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                             grid: w.pty_pane.get_grid(),
                             is_floating: w.is_floating,
                             graphics_seen: w.graphics_seen,
+                            is_gui: w.is_gui,
                         }
                     } else {
                         WindowSnapshot {
@@ -1063,6 +1093,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                             grid: None,
                             is_floating: w.is_floating,
                             graphics_seen: w.graphics_seen,
+                            is_gui: w.is_gui,
                         }
                     }
                 })
@@ -1096,6 +1127,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                 grid: s.pty_pane.get_grid(),
                 is_floating: s.is_floating,
                 graphics_seen: s.graphics_seen,
+                is_gui: s.is_gui,
             }
         } else {
             WindowSnapshot {
@@ -1107,6 +1139,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                 grid: None,
                 is_floating: s.is_floating,
                 graphics_seen: s.graphics_seen,
+                is_gui: s.is_gui,
             }
         }
     });

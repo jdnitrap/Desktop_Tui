@@ -85,6 +85,13 @@ pub enum ClientMessage {
     ShrinkSplit,
     /// Switch active workspace (0-based index).
     SwitchWorkspace(usize),
+    /// Create a GUI placeholder window (for testing/remote launch)
+    SpawnGuiPlaceholder {
+        title: String,
+        pid: u32,
+        #[serde(default)]
+        workspace: Option<usize>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -107,6 +114,8 @@ pub struct WindowSnapshot {
     pub is_floating: bool,
     #[serde(default)]
     pub graphics_seen: bool,
+    #[serde(default)]
+    pub is_gui: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

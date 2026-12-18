@@ -54,17 +54,19 @@ fn is_executable(_path: &PathBuf) -> bool {
     true
 }
 
-pub fn spawn_gui(command: &str, args: &[String]) -> Result<String, String> {
+/// Spawn a GUI app. Ok((toast, Some(pid))) on success.
+pub fn spawn_gui(command: &str, args: &[String]) -> Result<(String, Option<u32>), String> {
     match detect_backend() {
         GuiBackend::ReuseDisplay => {
-            Command::new(command)
+            let child = Command::new(command)
                 .args(args)
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .spawn()
                 .map_err(|e| format!("Failed to spawn {}: {}", command, e))?;
-            Ok(format!("Started {}", command))
+            let pid = child.id();
+            Ok((format!("Started {} (pid {})", command, pid), Some(pid)))
         }
         GuiBackend::Nested { ref compositor } if compositor == "cage" => {
             let mut cmd = Command::new("cage");
@@ -73,22 +75,26 @@ pub fn spawn_gui(command: &str, args: &[String]) -> Result<String, String> {
             for arg in args {
                 cmd.arg(arg);
             }
-            cmd.stdin(std::process::Stdio::null())
+            let child = cmd
+                .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .spawn()
                 .map_err(|e| format!("Failed to spawn cage: {}", e))?;
-            Ok(format!("Started {} via cage (nested)", command))
-        }
-        GuiBackend::Nested { compositor } => {
-            Err(format!(
-                "Found {} but nested spawn supports cage only in this slice. Set WAYLAND_DISPLAY/DISPLAY or install cage.",
-                compositor
+            let pid = child.id();
+            Ok((
+                format!("Started {} via cage (pid {})", command, pid),
+                Some(pid),
             ))
         }
-        GuiBackend::Unavailable => {
-            Err("No graphical display. Install cage for nested GUI or set WAYLAND_DISPLAY/DISPLAY.".to_string())
-        }
+        GuiBackend::Nested { compositor } => Err(format!(
+            "Found {} but nested spawn supports cage only in this slice. Set WAYLAND_DISPLAY/DISPLAY or install cage.",
+            compositor
+        )),
+        GuiBackend::Unavailable => Err(
+            "No graphical display. Install cage for nested GUI or set WAYLAND_DISPLAY/DISPLAY."
+                .to_string(),
+        ),
     }
 }
 

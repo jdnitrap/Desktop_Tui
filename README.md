@@ -700,6 +700,7 @@ Desktop_TUI persists your workspace layout and can restore it after restart.
 - Session restore respawns shells as new processes (original PTY context lost)
 - Multi-client attach not yet implemented (one client at a time)
 - Graphics protocols (Kitty APC, Sixel DCS) are detected in PTY streams. When found, a small ASCII/half-block preview is generated and shown in notifications. No GPU-side rendering or full image display. `scan-graphics` CLI tool shows detected graphics with ASCII preview. Full pixel rendering is planned for a future phase.
+- GUI application launches (from launcher with gui kind) are tracked as placeholder windows with no PTY framebuffer. Process lifecycle is monitored; dead GUI processes are cleaned up. No framebuffer embedding yet.
 
 These are planned for phase 2 as the core daemon/client and session architecture is now proven to work end-to-end.
 

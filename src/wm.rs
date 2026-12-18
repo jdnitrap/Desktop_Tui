@@ -27,6 +27,8 @@ pub struct ManagedWindow {
     pub attention: bool,
     pub is_floating: bool,
     pub graphics_seen: bool,
+    pub is_gui: bool,
+    pub gui_pid: Option<u32>,
 }
 
 pub struct WindowManager {
@@ -124,6 +126,8 @@ impl WindowManager {
             attention: false,
             is_floating: false,
             graphics_seen: false,
+                is_gui: false,
+                gui_pid: None,
         });
         self.update_layout();
     }
@@ -376,6 +380,8 @@ impl WindowManager {
                 attention: false,
                 is_floating: false,
                 graphics_seen: false,
+                is_gui: false,
+                gui_pid: None,
             });
         }
         Ok(())
@@ -437,7 +443,61 @@ impl WindowManager {
     pub fn shrink_split(&mut self) {
         self.split_ratio = self.split_ratio.saturating_sub(1).max(1);
     }
+
+    /// Placeholder pane for a nested/external GUI (not a real app PTY).
+    /// Uses a tiny sleep PTY so tiling/paint keep working; marks `is_gui` + `gui_pid`.
+    pub async fn spawn_gui_placeholder(&mut self, title: &str, pid: u32) -> Result<()> {
+        let label = if title.is_empty() {
+            format!("gui:{}", pid)
+        } else {
+            title.to_string()
+        };
+        let script = format!(
+            "printf '%s\\n' '[gui] {}' 'pid {}' '(no framebuffer embed yet)'; exec sleep infinity",
+            label.replace('\'', ""),
+            pid
+        );
+        self.spawn_window_command_in(
+            &label,
+            "sh",
+            &["-c".to_string(), script],
+            None,
+        )
+        .await?;
+        if let Some(w) = self.workspaces[self.active_workspace].last_mut() {
+            w.is_gui = true;
+            w.gui_pid = Some(pid);
+            w.command = format!("gui:{}", label);
+            w.title_locked = true;
+        }
+        Ok(())
+    }
+
+    pub fn reap_dead_gui_windows(&mut self) -> usize {
+        let mut removed = 0;
+        for ws in &mut self.workspaces {
+            let before = ws.len();
+            ws.retain(|w| {
+                if w.is_gui {
+                    if let Some(pid) = w.gui_pid {
+                        let proc_path = format!("/proc/{}", pid);
+                        if !std::path::Path::new(&proc_path).exists() {
+                            return false;
+                        }
+                    }
+                }
+                true
+            });
+            removed += before - ws.len();
+        }
+        if removed > 0 {
+            self.update_layout();
+        }
+        removed
+    }
 }
+
+
 
 /// Returns (workspace_y, workspace_height, chrome_rows_total) for a terminal size.
 /// hints_position is "top" or anything else treated as "bottom".
