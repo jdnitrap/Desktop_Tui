@@ -21,14 +21,15 @@ pub async fn serve(port: u16) -> Result<()> {
     let app = Router::new()
         .route("/health", get(health_handler))
         .route("/api/state", get(state_handler))
+        .route("/api/grid", get(grid_handler))
         .route("/ws", get(ws_handler))
         .route("/", get(index_handler));
 
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let listener = tokio::net::TcpListener::bind(&addr).await?;
-    
+
     println!("http://127.0.0.1:{}/", port);
-    
+
     axum::serve(listener, app).await?;
     Ok(())
 }
@@ -53,6 +54,16 @@ async fn index_handler() -> impl IntoResponse {
         [("content-type", "text/html; charset=utf-8")],
         include_str!("../web/index.html"),
     )
+}
+
+async fn grid_handler() -> impl IntoResponse {
+    match get_daemon_grid().await {
+        Ok(grid_json) => (StatusCode::OK, Json(grid_json)).into_response(),
+        Err(_) => {
+            (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "daemon not running"})))
+                .into_response()
+        }
+    }
 }
 
 async fn ws_handler(ws: WebSocketUpgrade) -> impl IntoResponse {
@@ -234,6 +245,69 @@ async fn get_daemon_state() -> Result<ipc::DaemonState> {
     anyhow::bail!("no StateUpdate received");
 }
 
+async fn get_daemon_grid() -> Result<serde_json::Value> {
+    let state = get_daemon_state().await?;
+
+    let active_ws_idx = state.active_workspace;
+    if active_ws_idx >= state.workspaces.len() {
+        return Ok(json!({
+            "window_id": "",
+            "title": "",
+            "cols": 80,
+            "rows": 24,
+            "lines": []
+        }));
+    }
+
+    let workspace = &state.workspaces[active_ws_idx];
+    let focused_window = workspace
+        .windows
+        .iter()
+        .find(|w| w.focused)
+        .or_else(|| workspace.windows.first());
+
+    if let Some(window) = focused_window {
+        let (cols, rows, lines) = if let Some(grid) = &window.grid {
+            let lines: Vec<String> = grid
+                .rows
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|cell| cell.c)
+                        .collect::<String>()
+                        .trim_end()
+                        .to_string()
+                })
+                .collect();
+            (grid.width as u32, grid.height as u32, lines)
+        } else if let Some(buffer) = &window.screen_buffer {
+            let lines: Vec<String> = buffer
+                .lines()
+                .map(|l| l.to_string())
+                .collect();
+            (80u32, (lines.len() as u32).max(24), lines)
+        } else {
+            (80u32, 24u32, vec![])
+        };
+
+        Ok(json!({
+            "window_id": window.id,
+            "title": window.title,
+            "cols": cols,
+            "rows": rows,
+            "lines": lines
+        }))
+    } else {
+        Ok(json!({
+            "window_id": "",
+            "title": "",
+            "cols": 80,
+            "rows": 24,
+            "lines": []
+        }))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,6 +316,7 @@ mod tests {
     fn test_router_creation() {
         let _app: Router = Router::new()
             .route("/health", get(health_handler))
+            .route("/api/grid", get(grid_handler))
             .route("/ws", get(ws_handler));
     }
 }

@@ -60,7 +60,10 @@
   
   <h2>State</h2>
   <pre id="state">Loading...</pre>
-  
+
+  <h2>Grid</h2>
+  <pre id="grid">Loading...</pre>
+
   <script>
     const fetchState = async () => {
       try {
@@ -81,6 +84,23 @@
         document.getElementById('state').textContent = lines.join('\n');
       } catch (e) {
         document.getElementById('state').textContent = `Error: ${e.message}`;
+      }
+    };
+
+    const fetchGrid = async () => {
+      try {
+        const res = await fetch('/api/grid');
+        const data = await res.json();
+        const lines = [];
+        lines.push(`window: ${data.window_id} (${data.title || '(untitled)'})`);
+        lines.push(`size: ${data.cols}x${data.rows}`);
+        lines.push('');
+        if (data.lines && Array.isArray(data.lines)) {
+          lines.push(...data.lines);
+        }
+        document.getElementById('grid').textContent = lines.join('\n');
+      } catch (e) {
+        document.getElementById('grid').textContent = `Error: ${e.message}`;
       }
     };
     
@@ -125,7 +145,9 @@
     };
     
     fetchState();
+    fetchGrid();
     setInterval(fetchState, 2000);
+    setInterval(fetchGrid, 2000);
   </script>
 </body>
 </html>

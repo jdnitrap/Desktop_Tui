@@ -50,7 +50,7 @@ See `README.md`, `docs/LAYOUTS.md`, `docs/PLUGIN_ABI.md`, `CHANGELOG.md`.
 | Float / tiles | Toggle, hit-test, keyboard ratio, **float drag** + **tile-edge drag** | Multi-edge / free float size still limited |
 | Graphics | Detect + halfblock preview | No real pixel decode / in-grid blit |
 | GUI | cage + placeholder window | No DRM embed; labwc/weston detect-only |
-| Web | State + WS commands | No streaming PTY/grid to browser |
+| Web | State + WS + **read-only `/api/grid`** snapshot | No full remote attach / binary graphics stream |
 | gpm | `--features gpm` `/dev/gpmdata` | Needs `gpm -R` |
 | Session | Titles/cwd/float/layout/ratio | Fresh processes only |
 | NixOS rebuild | Copy command | No privileged switch from TUI |
@@ -71,7 +71,7 @@ See `README.md`, `docs/LAYOUTS.md`, `docs/PLUGIN_ABI.md`, `CHANGELOG.md`.
 
 1. ~~Per-workspace layouts + `default_layout`~~ (done)
 2. ~~Float drag-move **and** tile-edge drag resize~~ (done)
-3. Web read-only grid/PTY snapshot
+3. ~~Web read-only grid/PTY snapshot~~ (done)
 4. labwc nested spawn (and/or grim→preview)
 
 ---
