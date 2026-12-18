@@ -46,8 +46,8 @@ See `README.md`, `docs/LAYOUTS.md`, `docs/PLUGIN_ABI.md`, `CHANGELOG.md`.
 
 | Area | Works | Gap |
 |------|--------|-----|
-| Layout | Per-workspace layouts + optional `default_layout` + `split_ratio` | No drag tile edges / float drag (next) |
-| Float / tiles | Toggle, hit-test, keyboard ratio | No float drag-move; no mouse tile-edge drag |
+| Layout | Per-workspace layouts + optional `default_layout` + `split_ratio` | Drag edges/float done in WM; see Float/tiles |
+| Float / tiles | Toggle, hit-test, keyboard ratio, **float drag** + **tile-edge drag** | Multi-edge / free float size still limited |
 | Graphics | Detect + halfblock preview | No real pixel decode / in-grid blit |
 | GUI | cage + placeholder window | No DRM embed; labwc/weston detect-only |
 | Web | State + WS commands | No streaming PTY/grid to browser |
@@ -70,7 +70,7 @@ See `README.md`, `docs/LAYOUTS.md`, `docs/PLUGIN_ABI.md`, `CHANGELOG.md`.
 ## Current stretch — Polish & depth (Yacking)
 
 1. ~~Per-workspace layouts + `default_layout`~~ (done)
-2. Float drag-move **and** tile-edge drag resize
+2. ~~Float drag-move **and** tile-edge drag resize~~ (done)
 3. Web read-only grid/PTY snapshot
 4. labwc nested spawn (and/or grim→preview)
 

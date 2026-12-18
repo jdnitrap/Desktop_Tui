@@ -116,6 +116,10 @@ pub struct WindowSnapshot {
     pub graphics_seen: bool,
     #[serde(default)]
     pub is_gui: bool,
+    #[serde(default)]
+    pub float_ox: Option<i16>,
+    #[serde(default)]
+    pub float_oy: Option<i16>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

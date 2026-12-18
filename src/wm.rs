@@ -29,6 +29,8 @@ pub struct ManagedWindow {
     pub graphics_seen: bool,
     pub is_gui: bool,
     pub gui_pid: Option<u32>,
+    pub float_ox: Option<i16>,
+    pub float_oy: Option<i16>,
 }
 
 pub struct WindowManager {
@@ -43,6 +45,9 @@ pub struct WindowManager {
     /// Primary split ratio in tenths: 1..=9 meaning primary pane gets ratio/10 of the axis.
     /// Default 5 (even) for vsplit/hsplit; 6 matches current master ~3/5 when layout is Master.
     pub split_ratio: u8,
+    pub edge_drag_active: bool,
+    pub last_mouse_col: u16,
+    pub last_mouse_row: u16,
 }
 
 impl WindowManager {
@@ -61,6 +66,9 @@ impl WindowManager {
             scratch: None,
             broadcast: false,
             split_ratio: 5,
+            edge_drag_active: false,
+            last_mouse_col: 0,
+            last_mouse_row: 0,
         }
     }
 
@@ -128,8 +136,10 @@ impl WindowManager {
             attention: false,
             is_floating: false,
             graphics_seen: false,
-                is_gui: false,
-                gui_pid: None,
+            is_gui: false,
+            gui_pid: None,
+            float_ox: None,
+            float_oy: None,
         });
         self.update_layout();
     }
@@ -245,18 +255,24 @@ impl WindowManager {
                         (0, pane0_height, width, pane1_height),
                     ]
                 } else {
-                    let h = height / n as u16;
-                    (0..n)
-                        .map(|i| {
-                            let y = i as u16 * h;
-                            let ph = if i + 1 == n {
-                                height.saturating_sub(y)
-                            } else {
-                                h
-                            };
-                            (0, y, width, ph)
-                        })
-                        .collect()
+                    // For 3+ windows: first pane uses split_ratio, rest divide remaining height
+                    let pane0_height = std::cmp::max(1, height * self.split_ratio as u16 / 10);
+                    let remaining_height = height.saturating_sub(pane0_height);
+                    let remaining_n = n - 1;
+                    let stack_h = remaining_height / remaining_n as u16;
+
+                    let mut result = vec![(0, 0, width, pane0_height)];
+                    for i in 1..n {
+                        let stack_idx = i - 1;
+                        let y = pane0_height + stack_idx as u16 * stack_h;
+                        let ph = if i + 1 == n {
+                            height.saturating_sub(y)
+                        } else {
+                            stack_h
+                        };
+                        result.push((0, y, width, ph));
+                    }
+                    result
                 }
             }
             TileLayout::Monocle if !windows.is_empty() => {
@@ -391,6 +407,8 @@ impl WindowManager {
                 graphics_seen: false,
                 is_gui: false,
                 gui_pid: None,
+                float_ox: None,
+                float_oy: None,
             });
         }
         Ok(())
@@ -526,6 +544,105 @@ impl WindowManager {
             }
         }
     }
+
+    pub fn handle_mouse_down_float(
+        &mut self,
+        col: u16,
+        row: u16,
+        ws_x: u16,
+        ws_y: u16,
+        ws_w: u16,
+        ws_h: u16,
+    ) -> bool {
+        if let Some(scratch) = &self.scratch {
+            if scratch.is_floating {
+                let (fx, fy, fw, fh) = float_overlay_rect_with_offset(
+                    ws_x,
+                    ws_y,
+                    ws_w,
+                    ws_h,
+                    scratch.float_ox,
+                    scratch.float_oy,
+                );
+                if point_in_rect(col, row, fx, fy, fw, fh) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    pub fn handle_mouse_drag_float(
+        &mut self,
+        dx: i16,
+        dy: i16,
+        ws_x: u16,
+        ws_y: u16,
+        ws_w: u16,
+        ws_h: u16,
+    ) {
+        if let Some(ref mut scratch) = self.scratch {
+            if scratch.is_floating {
+                let (fw, fh) = {
+                    let (_, _, w, h) = float_overlay_rect(ws_x, ws_y, ws_w, ws_h);
+                    (w, h)
+                };
+                let new_ox = scratch.float_ox.unwrap_or(0) + dx;
+                let new_oy = scratch.float_oy.unwrap_or(0) + dy;
+                let clamped_ox = new_ox
+                    .max((ws_x as i16 - float_overlay_rect(ws_x, ws_y, ws_w, ws_h).0 as i16))
+                    .min((ws_x as i16 + ws_w as i16 - fw as i16 - float_overlay_rect(ws_x, ws_y, ws_w, ws_h).0 as i16));
+                let clamped_oy = new_oy
+                    .max((ws_y as i16 - float_overlay_rect(ws_x, ws_y, ws_w, ws_h).1 as i16))
+                    .min((ws_y as i16 + ws_h as i16 - fh as i16 - float_overlay_rect(ws_x, ws_y, ws_w, ws_h).1 as i16));
+                scratch.float_ox = Some(clamped_ox);
+                scratch.float_oy = Some(clamped_oy);
+            }
+        }
+    }
+
+    pub fn get_edge_drag_hit(
+        &self,
+        col: u16,
+        row: u16,
+        ws_x: u16,
+        ws_y: u16,
+        ws_w: u16,
+        ws_h: u16,
+    ) -> bool {
+        let windows = &self.workspaces[self.active_workspace];
+        let tiled_count = windows.iter().filter(|w| !w.is_floating).count();
+        if tiled_count < 2 {
+            return false;
+        }
+        match self.layout {
+            TileLayout::VSplit if tiled_count == 2 => {
+                let pane0_width = std::cmp::max(1, ws_w * self.split_ratio as u16 / 10);
+                let divider_x = ws_x + pane0_width;
+                col >= divider_x.saturating_sub(1) && col <= divider_x.saturating_add(1) && row >= ws_y && row < ws_y + ws_h
+            }
+            TileLayout::HSplit if tiled_count >= 2 => {
+                // Always use split_ratio for the first pane
+                let pane0_height = std::cmp::max(1, ws_h * self.split_ratio as u16 / 10);
+                let divider_y = ws_y + pane0_height;
+                row >= divider_y.saturating_sub(1) && row <= divider_y.saturating_add(1) && col >= ws_x && col < ws_x + ws_w
+            }
+            TileLayout::Master if tiled_count >= 2 => {
+                let master_width = std::cmp::max(2, ws_w * self.split_ratio as u16 / 10);
+                let divider_x = ws_x + master_width;
+                col >= divider_x.saturating_sub(1) && col <= divider_x.saturating_add(1) && row >= ws_y && row < ws_y + ws_h
+            }
+            _ => false,
+        }
+    }
+
+    pub fn handle_mouse_drag_edge(&mut self, col: u16, row: u16, ws_x: u16, ws_y: u16, ws_w: u16, ws_h: u16) {
+        let new_ratio = match self.layout {
+            TileLayout::HSplit => split_ratio_from_pointer(row, ws_y, ws_h),
+            _ => split_ratio_from_pointer(col, ws_x, ws_w),
+        };
+        self.split_ratio = new_ratio;
+    }
 }
 
 
@@ -577,6 +694,40 @@ pub fn float_overlay_rect(ws_x: u16, ws_y: u16, ws_w: u16, ws_h: u16) -> (u16, u
     (float_x, float_y, float_width, float_height)
 }
 
+pub fn float_overlay_rect_with_offset(
+    ws_x: u16,
+    ws_y: u16,
+    ws_w: u16,
+    ws_h: u16,
+    float_ox: Option<i16>,
+    float_oy: Option<i16>,
+) -> (u16, u16, u16, u16) {
+    let (base_x, base_y, fw, fh) = float_overlay_rect(ws_x, ws_y, ws_w, ws_h);
+    let x = if let Some(ox) = float_ox {
+        ((base_x as i16 + ox).max(ws_x as i16).min((ws_x as i16 + ws_w as i16 - fw as i16).max(ws_x as i16))) as u16
+    } else {
+        base_x
+    };
+    let y = if let Some(oy) = float_oy {
+        ((base_y as i16 + oy).max(ws_y as i16).min((ws_y as i16 + ws_h as i16 - fh as i16).max(ws_y as i16))) as u16
+    } else {
+        base_y
+    };
+    (x, y, fw, fh)
+}
+
+pub fn split_ratio_from_pointer(
+    pointer_pos: u16,
+    ws_origin: u16,
+    ws_span: u16,
+) -> u8 {
+    if ws_span == 0 {
+        return 5;
+    }
+    let ratio_f = 10.0 * (pointer_pos.saturating_sub(ws_origin)) as f32 / ws_span as f32;
+    (ratio_f.round() as u8).clamp(1, 9)
+}
+
 pub fn point_in_rect(col: u16, row: u16, x: u16, y: u16, w: u16, h: u16) -> bool {
     col >= x && col < x.saturating_add(w) && row >= y && row < y.saturating_add(h)
 }
@@ -609,6 +760,63 @@ mod tests {
         assert!(point_in_rect(20, 7, 20, 7, 40, 12));
         assert!(!point_in_rect(19, 7, 20, 7, 40, 12));
         assert!(!point_in_rect(60, 7, 20, 7, 40, 12));
+    }
+
+    #[test]
+    fn test_float_overlay_rect_with_offset_no_offset() {
+        let (x, y, w, h) = float_overlay_rect_with_offset(0, 1, 80, 24, None, None);
+        let (base_x, base_y, _, _) = float_overlay_rect(0, 1, 80, 24);
+        assert_eq!(x, base_x);
+        assert_eq!(y, base_y);
+    }
+
+    #[test]
+    fn test_float_overlay_rect_with_offset_positive() {
+        let (x, y, _, _) = float_overlay_rect_with_offset(0, 1, 80, 24, Some(5), Some(2));
+        let (base_x, base_y, _, _) = float_overlay_rect(0, 1, 80, 24);
+        assert_eq!(x, (base_x as i16 + 5) as u16);
+        assert_eq!(y, (base_y as i16 + 2) as u16);
+    }
+
+    #[test]
+    fn test_float_overlay_rect_with_offset_clamped() {
+        let (x, y, w, h) = float_overlay_rect_with_offset(0, 1, 80, 24, Some(100), Some(100));
+        // Should be clamped to workspace bounds
+        assert!(x + w <= 80);
+        assert!(y + h <= 25);
+    }
+
+    #[test]
+    fn test_split_ratio_from_pointer_half() {
+        let ratio = split_ratio_from_pointer(40, 0, 80);
+        assert_eq!(ratio, 5);
+    }
+
+    #[test]
+    fn test_split_ratio_from_pointer_quarter() {
+        let ratio = split_ratio_from_pointer(20, 0, 80);
+        assert_eq!(ratio, 3);
+    }
+
+    #[test]
+    fn test_split_ratio_from_pointer_clamped_low() {
+        let ratio = split_ratio_from_pointer(0, 0, 80);
+        assert!(ratio >= 1);
+    }
+
+    #[test]
+    fn test_split_ratio_from_pointer_clamped_high() {
+        let ratio = split_ratio_from_pointer(80, 0, 80);
+        assert!(ratio <= 9);
+    }
+
+    #[test]
+    fn test_split_ratio_from_pointer_hsplit_drag() {
+        // HSplit: row=15 out of 22 total height (starting at y=1)
+        // 15-1=14 relative offset, 14/22 ≈ 0.636 → 10*0.636 ≈ 6.36 → rounds to 6
+        let ratio = split_ratio_from_pointer(15, 1, 22);
+        assert!(ratio > 5, "Expected ratio > 5 for HSplit drag, got {}", ratio);
+        assert!(ratio <= 9);
     }
 
     #[test]

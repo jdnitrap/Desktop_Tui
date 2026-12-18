@@ -91,6 +91,8 @@ impl Daemon {
                         if window.is_floating {
                             if let Some(w) = wm.workspaces[ws_idx].last_mut() {
                                 w.is_floating = true;
+                                w.float_ox = window.float_ox;
+                                w.float_oy = window.float_oy;
                             }
                         }
                     }
@@ -478,7 +480,6 @@ async fn handle_client(
                                     let chrome_bottom = if mouse.chrome_bottom > 0 { mouse.chrome_bottom } else { 1 };
                                     let (ws_x, ws_y, ws_w, ws_h) = crate::wm::workspace_content_box_chrome(term_cols, term_rows, chrome_top, chrome_bottom);
                                     let in_workspace = mouse.row >= ws_y && mouse.row < ws_y + ws_h;
-                                    let (float_x, float_y, float_w, float_h) = crate::wm::float_overlay_rect(ws_x, ws_y, ws_w, ws_h);
 
                                     let windows = &wm_guard.workspaces[wm_guard.active_workspace];
                                     let tiled_indices: Vec<usize> = windows.iter().enumerate()
@@ -487,6 +488,13 @@ async fn handle_client(
                                     let floating_indices: Vec<usize> = windows.iter().enumerate()
                                         .filter_map(|(i, w)| if w.is_floating { Some(i) } else { None })
                                         .collect();
+                                    let (float_x, float_y, float_w, float_h) = if let Some(&focused_float_idx) = floating_indices.last() {
+                                        crate::wm::float_overlay_rect_with_offset(ws_x, ws_y, ws_w, ws_h,
+                                            windows[focused_float_idx].float_ox,
+                                            windows[focused_float_idx].float_oy)
+                                    } else {
+                                        crate::wm::float_overlay_rect(ws_x, ws_y, ws_w, ws_h)
+                                    };
 
                                     if mouse.kind == "Scroll" && in_workspace {
                                         let scroll_code = match mouse.button {
@@ -572,6 +580,55 @@ async fn handle_client(
                                         }
                                         drop(wm_guard);
                                         continue;
+                                    }
+
+                                    if mouse.kind == "Drag" && in_workspace && mouse.button == 0 {
+                                        let dx = mouse.column as i16 - wm_guard.last_mouse_col as i16;
+                                        let dy = mouse.row as i16 - wm_guard.last_mouse_row as i16;
+                                        if wm_guard.edge_drag_active {
+                                            wm_guard.handle_mouse_drag_edge(mouse.column, mouse.row, ws_x, ws_y, ws_w, ws_h);
+                                        } else {
+                                            let ws_idx = wm_guard.active_workspace;
+                                            let focused_float_idx = wm_guard.workspaces[ws_idx].iter().position(|w| w.is_floating && w.focused);
+                                            if let Some(idx) = focused_float_idx {
+                                                let (fw_x, fw_y, fw_w, fw_h) = {
+                                                    let w = &wm_guard.workspaces[ws_idx][idx];
+                                                    crate::wm::float_overlay_rect_with_offset(ws_x, ws_y, ws_w, ws_h, w.float_ox, w.float_oy)
+                                                };
+                                                if crate::wm::point_in_rect(mouse.column, mouse.row, fw_x, fw_y, fw_w, fw_h) {
+                                                    if let Some(window) = wm_guard.workspaces[ws_idx].get_mut(idx) {
+                                                        window.float_ox = window.float_ox.map(|ox| ox + dx).or_else(|| Some(dx));
+                                                        window.float_oy = window.float_oy.map(|oy| oy + dy).or_else(|| Some(dy));
+                                                    }
+                                                }
+                                            } else if let Some(scratch) = &mut wm_guard.scratch {
+                                                if scratch.is_floating && scratch.focused {
+                                                    wm_guard.handle_mouse_drag_float(dx, dy, ws_x, ws_y, ws_w, ws_h);
+                                                }
+                                            }
+                                        }
+                                        wm_guard.last_mouse_col = mouse.column;
+                                        wm_guard.last_mouse_row = mouse.row;
+                                        drop(wm_guard);
+                                        let state = make_daemon_state(&wm, &theme).await;
+                                        write_daemon_msg(&mut writer, &DaemonMessage::StateUpdate(state)).await?;
+                                        continue;
+                                    }
+
+                                    if mouse.kind == "Up" && in_workspace && mouse.button == 0 {
+                                        wm_guard.edge_drag_active = false;
+                                        drop(wm_guard);
+                                        let state = make_daemon_state(&wm, &theme).await;
+                                        write_daemon_msg(&mut writer, &DaemonMessage::StateUpdate(state)).await?;
+                                        continue;
+                                    }
+
+                                    if mouse.kind == "Down" && in_workspace && mouse.button == 0 {
+                                        if wm_guard.get_edge_drag_hit(mouse.column, mouse.row, ws_x, ws_y, ws_w, ws_h) {
+                                            wm_guard.edge_drag_active = true;
+                                        }
+                                        wm_guard.last_mouse_col = mouse.column;
+                                        wm_guard.last_mouse_row = mouse.row;
                                     }
 
                                     if mouse.kind != "Down" || mouse.button != 0 {
@@ -1101,6 +1158,8 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                             is_floating: w.is_floating,
                             graphics_seen: w.graphics_seen,
                             is_gui: w.is_gui,
+                            float_ox: w.float_ox,
+                            float_oy: w.float_oy,
                         }
                     } else {
                         WindowSnapshot {
@@ -1113,6 +1172,8 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                             is_floating: w.is_floating,
                             graphics_seen: w.graphics_seen,
                             is_gui: w.is_gui,
+                            float_ox: w.float_ox,
+                            float_oy: w.float_oy,
                         }
                     }
                 })
@@ -1147,6 +1208,8 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                 is_floating: s.is_floating,
                 graphics_seen: s.graphics_seen,
                 is_gui: s.is_gui,
+                float_ox: s.float_ox,
+                float_oy: s.float_oy,
             }
         } else {
             WindowSnapshot {
@@ -1159,6 +1222,8 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                 is_floating: s.is_floating,
                 graphics_seen: s.graphics_seen,
                 is_gui: s.is_gui,
+                float_ox: s.float_ox,
+                float_oy: s.float_oy,
             }
         }
     });
@@ -1303,6 +1368,8 @@ async fn save_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                     cwd: w.pty_pane.current_cwd(),
                     title_locked: w.title_locked,
                     is_floating: w.is_floating,
+                    float_ox: w.float_ox,
+                    float_oy: w.float_oy,
                 })
                 .collect(),
         })

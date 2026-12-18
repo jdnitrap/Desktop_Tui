@@ -13,6 +13,10 @@ pub struct SavedWindow {
     pub title_locked: bool,
     #[serde(default)]
     pub is_floating: bool,
+    #[serde(default)]
+    pub float_ox: Option<i16>,
+    #[serde(default)]
+    pub float_oy: Option<i16>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -87,6 +91,8 @@ mod tests {
             cwd: Some("/tmp".into()),
             title_locked: false,
             is_floating: false,
+            float_ox: None,
+            float_oy: None,
         };
         let json = serde_json::to_string(&window).unwrap();
         let back: SavedWindow = serde_json::from_str(&json).unwrap();
@@ -104,6 +110,8 @@ mod tests {
             cwd: None,
             title_locked: true,
             is_floating: false,
+            float_ox: None,
+            float_oy: None,
         };
         let json = serde_json::to_string(&window).unwrap();
         let back: SavedWindow = serde_json::from_str(&json).unwrap();
@@ -130,6 +138,8 @@ mod tests {
             cwd: None,
             title_locked: false,
             is_floating: true,
+            float_ox: None,
+            float_oy: None,
         };
         let json = serde_json::to_string(&window).unwrap();
         let back: SavedWindow = serde_json::from_str(&json).unwrap();

@@ -1998,8 +1998,19 @@ impl Client {
             for window in floating_windows {
                 let float_width = (workspace_area.width as f32 * 0.5).max(40.0).min(workspace_area.width as f32) as u16;
                 let float_height = (workspace_area.height as f32 * 0.5).max(10.0).min(workspace_area.height as f32) as u16;
-                let float_x = workspace_area.x + (workspace_area.width.saturating_sub(float_width)) / 2;
-                let float_y = workspace_area.y + (workspace_area.height.saturating_sub(float_height)) / 2;
+                let base_x = workspace_area.x + (workspace_area.width.saturating_sub(float_width)) / 2;
+                let base_y = workspace_area.y + (workspace_area.height.saturating_sub(float_height)) / 2;
+
+                let float_x = if let Some(ox) = window.float_ox {
+                    ((base_x as i16 + ox).max(workspace_area.x as i16).min((workspace_area.x as i16 + workspace_area.width as i16 - float_width as i16).max(workspace_area.x as i16))) as u16
+                } else {
+                    base_x
+                };
+                let float_y = if let Some(oy) = window.float_oy {
+                    ((base_y as i16 + oy).max(workspace_area.y as i16).min((workspace_area.y as i16 + workspace_area.height as i16 - float_height as i16).max(workspace_area.y as i16))) as u16
+                } else {
+                    base_y
+                };
 
                 let float_area = Rect {
                     x: float_x,
