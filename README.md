@@ -153,7 +153,7 @@ printf '\x1b_Ga=T;data\x1b\\' | desktop-tui scan-graphics
 
 ### Web Server (read-only state)
 
-The daemon can expose a simple HTTP server for read-only state inspection (compile with `--features web`):
+The daemon can expose a simple HTTP server for state inspection and remote control via WebSocket (compile with `--features web`):
 
 ```bash
 # Build with web feature
@@ -169,12 +169,32 @@ desktop-tui web --port 8080
 **Endpoints:**
 - `GET /health` — `200 ok` (always available)
 - `GET /api/state` — JSON daemon state (workspaces, windows, active_workspace, theme, layout)
-- `GET /` — Tiny HTML page that polls `/api/state` every 2 seconds
+- `GET /ws` — WebSocket endpoint for remote control (send ClientMessage JSON, receive DaemonMessage responses)
+- `GET /` — HTML page with state display and remote launch form
+
+**Remote Control via WebSocket:**
+
+The `/ws` endpoint accepts WebSocket connections and allows sending control messages to the daemon. Supported operations include:
+- `SwitchWorkspace(usize)` — Switch to a workspace
+- `Launch` — Launch a new application
+- `Sync` — Request current daemon state
+- And many more (see `ipc.rs` for full ClientMessage variants)
+
+Use `web-inject` CLI tool to send messages to a running web server:
+
+```bash
+# Switch to workspace 1
+desktop-tui web-inject --port 7700 --json '{"SwitchWorkspace":1}'
+
+# Launch bash in workspace 1
+desktop-tui web-inject --port 7700 --json '{"Launch":{"command":"bash","args":[],"workspace":1,"title":null}}'
+```
 
 **Notes:**
 - Web server binds to `127.0.0.1` (localhost only)
 - Requires running daemon on the same host
-- No remote input / keyboard / PTY attach (read-only)
+- No streaming PTY framebuffer / full remote attach UI (read-only grid + WebSocket control only)
+
 
 ## Quickstart
 

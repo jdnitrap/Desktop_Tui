@@ -7,11 +7,13 @@ use axum::{
     Router,
     http::StatusCode,
     Json,
+    extract::ws::{WebSocket, WebSocketUpgrade},
 };
 use serde_json::json;
 use std::net::SocketAddr;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
+use futures_util::{sink::SinkExt, stream::StreamExt};
 use crate::ipc;
 use crate::daemon;
 
@@ -19,6 +21,7 @@ pub async fn serve(port: u16) -> Result<()> {
     let app = Router::new()
         .route("/health", get(health_handler))
         .route("/api/state", get(state_handler))
+        .route("/ws", get(ws_handler))
         .route("/", get(index_handler));
 
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
@@ -50,6 +53,143 @@ async fn index_handler() -> impl IntoResponse {
         [("content-type", "text/html; charset=utf-8")],
         include_str!("../web/index.html"),
     )
+}
+
+async fn ws_handler(ws: WebSocketUpgrade) -> impl IntoResponse {
+    ws.on_upgrade(handle_ws_connection)
+}
+
+async fn handle_ws_connection(socket: WebSocket) {
+    let (mut sender, mut receiver) = socket.split();
+    
+    // Connect to daemon once per WS session
+    let socket_path = match daemon::socket_path() {
+        Ok(path) => path,
+        Err(_) => {
+            let _ = sender.send(axum::extract::ws::Message::Text(
+                json!({"error": "daemon not running"}).to_string()
+            )).await;
+            return;
+        }
+    };
+
+    if !socket_path.exists() {
+        let _ = sender.send(axum::extract::ws::Message::Text(
+            json!({"error": "daemon not running"}).to_string()
+        )).await;
+        return;
+    }
+
+    let daemon_socket = match UnixStream::connect(&socket_path).await {
+        Ok(s) => s,
+        Err(_) => {
+            let _ = sender.send(axum::extract::ws::Message::Text(
+                json!({"error": "failed to connect to daemon"}).to_string()
+            )).await;
+            return;
+        }
+    };
+
+    let (reader, writer) = daemon_socket.into_split();
+    let mut daemon_reader = BufReader::new(reader);
+    let mut daemon_writer = writer;
+
+    // Drain initial "Attached" message
+    let mut line = String::new();
+    if daemon_reader.read_line(&mut line).await.is_err() {
+        let _ = sender.send(axum::extract::ws::Message::Text(
+            json!({"error": "daemon connection failed"}).to_string()
+        )).await;
+        return;
+    }
+
+    // Handle incoming WebSocket messages
+    while let Some(msg_result) = receiver.next().await {
+        match msg_result {
+            Ok(axum::extract::ws::Message::Text(text)) => {
+                // Parse client message
+                match serde_json::from_str::<ipc::ClientMessage>(&text) {
+                    Ok(client_msg) => {
+                        // Send to daemon
+                        let mut json = match serde_json::to_string(&client_msg) {
+                            Ok(j) => j,
+                            Err(_) => {
+                                let _ = sender.send(axum::extract::ws::Message::Text(
+                                    json!({"error": "failed to serialize message"}).to_string()
+                                )).await;
+                                continue;
+                            }
+                        };
+                        json.push('\n');
+
+                        if daemon_writer.write_all(json.as_bytes()).await.is_err() {
+                            let _ = sender.send(axum::extract::ws::Message::Text(
+                                json!({"error": "daemon communication failed"}).to_string()
+                            )).await;
+                            break;
+                        }
+                        if daemon_writer.flush().await.is_err() {
+                            let _ = sender.send(axum::extract::ws::Message::Text(
+                                json!({"error": "daemon communication failed"}).to_string()
+                            )).await;
+                            break;
+                        }
+
+                        // Read daemon response (drain Clipboard/Notification until primary)
+                        let mut response_line = String::new();
+                        let mut found_response = false;
+                        for _ in 0..32 {
+                            response_line.clear();
+                            if daemon_reader.read_line(&mut response_line).await.is_err() {
+                                let _ = sender.send(axum::extract::ws::Message::Text(
+                                    json!({"error": "daemon read failed"}).to_string()
+                                )).await;
+                                break;
+                            }
+
+                            match serde_json::from_str::<ipc::DaemonMessage>(&response_line) {
+                                Ok(ipc::DaemonMessage::Clipboard { .. })
+                                | Ok(ipc::DaemonMessage::Notification { .. })
+                                | Ok(ipc::DaemonMessage::NotifyAck) => {
+                                    continue;
+                                }
+                                Ok(_) => {
+                                    // Send primary response back to client
+                                    let _ = sender.send(axum::extract::ws::Message::Text(
+                                        response_line.trim().to_string()
+                                    )).await;
+                                    found_response = true;
+                                    break;
+                                }
+                                Err(_) => {
+                                    let _ = sender.send(axum::extract::ws::Message::Text(
+                                        response_line.trim().to_string()
+                                    )).await;
+                                    found_response = true;
+                                    break;
+                                }
+                            }
+                        }
+
+                        if !found_response {
+                            let _ = sender.send(axum::extract::ws::Message::Text(
+                                json!({"error": "no response from daemon"}).to_string()
+                            )).await;
+                        }
+                    }
+                    Err(_) => {
+                        let _ = sender.send(axum::extract::ws::Message::Text(
+                            json!({"error": "invalid message format"}).to_string()
+                        )).await;
+                    }
+                }
+            }
+            Ok(axum::extract::ws::Message::Close(_)) => {
+                break;
+            }
+            _ => {}
+        }
+    }
 }
 
 async fn get_daemon_state() -> Result<ipc::DaemonState> {
@@ -101,6 +241,7 @@ mod tests {
     #[test]
     fn test_router_creation() {
         let _app: Router = Router::new()
-            .route("/health", get(health_handler));
+            .route("/health", get(health_handler))
+            .route("/ws", get(ws_handler));
     }
 }

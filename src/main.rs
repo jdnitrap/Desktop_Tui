@@ -26,6 +26,8 @@ use std::env;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
+#[cfg(feature = "web")]
+use futures_util::{stream::StreamExt, SinkExt};
 #[tokio::main]
 async fn main() -> Result<()> {
     let mut args: Vec<String> = env::args().collect();
@@ -124,6 +126,10 @@ async fn main() -> Result<()> {
         }
         Some("state") => {
             state_command().await?;
+        }
+        #[cfg(feature = "web")]
+        Some("web-inject") => {
+            web_inject_command(args).await?
         }
         #[cfg(feature = "web")]
         Some("web") => {
@@ -795,5 +801,53 @@ async fn web_command(args: Vec<String>) -> Result<()> {
         }
     }
     web::serve(port).await?;
+    Ok(())
+}
+
+#[cfg(feature = "web")]
+async fn web_inject_command(args: Vec<String>) -> Result<()> {
+    let mut port: u16 = 7700;
+    let mut json_msg: Option<String> = None;
+    let mut i = 2;
+    
+    while i < args.len() {
+        match args[i].as_str() {
+            "--port" => {
+                if i + 1 >= args.len() {
+                    eprintln!("usage: desktop-tui web-inject --port PORT --json '<JSON>'");
+                    std::process::exit(2);
+                }
+                port = args[i + 1].parse()?;
+                i += 2;
+            }
+            "--json" => {
+                if i + 1 >= args.len() {
+                    eprintln!("usage: desktop-tui web-inject --port PORT --json '<JSON>'");
+                    std::process::exit(2);
+                }
+                json_msg = Some(args[i + 1].clone());
+                i += 2;
+            }
+            _ => {
+                eprintln!("usage: desktop-tui web-inject --port PORT --json '<JSON>'");
+                std::process::exit(2);
+            }
+        }
+    }
+    
+    let json_msg = json_msg.ok_or_else(|| anyhow::anyhow!("--json argument required"))?;
+    
+    let url = format!("ws://127.0.0.1:{}/ws", port);
+    let (ws_stream, _) = tokio_tungstenite::connect_async(&url).await?;
+    let (mut sender, mut receiver) = ws_stream.split();
+    
+    sender.send(tokio_tungstenite::tungstenite::Message::Text(json_msg)).await?;
+    
+    if let Some(msg) = receiver.next().await {
+        if let Ok(tokio_tungstenite::tungstenite::Message::Text(text)) = msg {
+            println!("{}", text);
+        }
+    }
+    
     Ok(())
 }

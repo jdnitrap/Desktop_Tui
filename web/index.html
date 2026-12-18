@@ -18,11 +18,49 @@
       border-radius: 4px;
       overflow-x: auto;
     }
+    .form-section {
+      background: #0a0a0a;
+      padding: 1em;
+      border-radius: 4px;
+      margin-bottom: 1em;
+    }
+    .form-section h2 {
+      margin-top: 0;
+      font-size: 1em;
+    }
+    input, button {
+      background: #2a2a2a;
+      color: #e8e8e8;
+      border: 1px solid #444;
+      padding: 0.5em;
+      border-radius: 2px;
+      font-family: monospace;
+    }
+    button:hover {
+      background: #3a3a3a;
+    }
+    input {
+      margin-right: 0.5em;
+      width: 50px;
+    }
   </style>
 </head>
 <body>
   <h1>desktop-tui</h1>
+  
+  <div class="form-section">
+    <h2>Remote Control</h2>
+    <label>
+      Workspace:
+      <input type="number" id="workspace" min="0" max="9" value="1">
+    </label>
+    <button onclick="launchBash()">Launch bash</button>
+    <div id="result"></div>
+  </div>
+  
+  <h2>State</h2>
   <pre id="state">Loading...</pre>
+  
   <script>
     const fetchState = async () => {
       try {
@@ -45,6 +83,47 @@
         document.getElementById('state').textContent = `Error: ${e.message}`;
       }
     };
+    
+    const launchBash = async () => {
+      const workspace = parseInt(document.getElementById('workspace').value) || 1;
+      const resultDiv = document.getElementById('result');
+      resultDiv.textContent = 'Connecting...';
+      
+      try {
+        const ws = new WebSocket('ws://127.0.0.1:' + window.location.port.replace(/^(\d+)$/, '7700') + '/ws');
+        
+        ws.onopen = () => {
+          const switchMsg = JSON.stringify({ SwitchWorkspace: workspace });
+          ws.send(switchMsg);
+        };
+        
+        ws.onmessage = (event) => {
+          const response = JSON.parse(event.data);
+          if (response.error) {
+            resultDiv.textContent = `Error: ${response.error}`;
+          } else {
+            const launchMsg = JSON.stringify({
+              Launch: {
+                command: 'bash',
+                args: [],
+                workspace: workspace,
+                title: null
+              }
+            });
+            ws.send(launchMsg);
+            resultDiv.textContent = 'Launched bash in workspace ' + workspace;
+          }
+          ws.close();
+        };
+        
+        ws.onerror = (error) => {
+          resultDiv.textContent = 'WebSocket error: ' + error;
+        };
+      } catch (e) {
+        resultDiv.textContent = 'Error: ' + e.message;
+      }
+    };
+    
     fetchState();
     setInterval(fetchState, 2000);
   </script>
