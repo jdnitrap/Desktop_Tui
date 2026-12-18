@@ -31,14 +31,14 @@ See `README.md`, `docs/LAYOUTS.md`, `docs/PLUGIN_ABI.md`, `CHANGELOG.md`.
 ### Apps / GUI / plugins
 - Discovery: apps.d, config, PATH, Flatpak, XDG `.desktop`
 - GUI: reuse display or **cage**; `SpawnGuiPlaceholder` (`is_gui` / `gui_pid`, reap)
-- Plugin host-v0: `plugin-run` + `docs/PLUGIN_ABI.md` + examples
+- Plugin host-v0: `plugin-run` (+ **PluginHello** FIFO / `--no-hello`) + `docs/PLUGIN_ABI.md` + examples
 
 ### Chrome / system / web
 - Ember Night/Print; hints strip; tray chips; SystemInfo; systemd/generation toasts
 - Web (feature): `/health`, `/api/state`, HTML, **`/ws`** control, **`/api/grid`** (+ `?window_id=`), **`/ws/grid`** push (no full remote PTY attach)
 
 ### Labs (selected)
-`SMOKE_IPC_OK`, `LAYOUT_FILE_OK`, `FLOAT_*`, `RESTORE_*`, `RULES_OK`, `GUI_NEST_OK`, `IMAGES_OK`, `PLUGIN_OK`, `PLUGIN_HOST_OK`, `WEB_OK`, `WEB_INPUT_OK`, `WEB_GRID_OK`, `WEB_GRID2_OK`, `WEB_GRID_WS_OK`, `GRAPHICS_DRAW_OK`, `GUI_EMBED_OK`, `GRIM_OK`, `FLOAT_RESIZE_OK`, `MULTI_EDGE_OK`, `SESSION_GUI_OK`, …
+`SMOKE_IPC_OK`, `LAYOUT_FILE_OK`, `FLOAT_*`, `RESTORE_*`, `RULES_OK`, `GUI_NEST_OK`, `IMAGES_OK`, `PLUGIN_OK`, `PLUGIN_HOST_OK`, `PLUGIN_HELLO_OK`, `WEB_OK`, `WEB_INPUT_OK`, `WEB_GRID_OK`, `WEB_GRID2_OK`, `WEB_GRID_WS_OK`, `GRAPHICS_DRAW_OK`, `GUI_EMBED_OK`, `GRIM_OK`, `FLOAT_RESIZE_OK`, `MULTI_EDGE_OK`, `SESSION_GUI_OK`, …
 
 ---
 
