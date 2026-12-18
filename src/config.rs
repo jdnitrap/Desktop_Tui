@@ -62,6 +62,8 @@ pub struct Config {
     pub hints: bool,
     #[serde(default = "default_hints_position")]
     pub hints_position: String,
+    #[serde(default)]
+    pub default_layout: Option<String>,
 }
 
 fn default_hints() -> bool {
@@ -81,6 +83,7 @@ impl Default for Config {
             rules: Vec::new(),
             hints: true,
             hints_position: "bottom".to_string(),
+            default_layout: None,
         }
     }
 }

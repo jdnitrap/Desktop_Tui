@@ -34,7 +34,8 @@ pub struct ManagedWindow {
 pub struct WindowManager {
     pub workspaces: Vec<Vec<ManagedWindow>>,
     pub active_workspace: usize,
-    pub layout: TileLayout,
+    pub workspace_layouts: Vec<TileLayout>,
+    pub layout: TileLayout,  // cache of active workspace layout
     /// Last client-reported content size (cols, rows) for new PTYs.
     pub last_size: (u16, u16),
     pub scratch: Option<ManagedWindow>,
@@ -53,6 +54,7 @@ impl WindowManager {
 
         WindowManager {
             workspaces,
+            workspace_layouts: vec![TileLayout::Single; 4],
             active_workspace: 0,
             layout: TileLayout::Single,
             last_size: (80, 24),
@@ -187,6 +189,7 @@ impl WindowManager {
     pub fn switch_workspace(&mut self, ws: usize) {
         if ws < self.workspaces.len() {
             self.active_workspace = ws;
+            self.layout = self.active_layout();
             self.update_layout();
         }
     }
@@ -312,10 +315,15 @@ impl WindowManager {
             .iter()
             .filter(|w| !w.is_floating)
             .count();
-        match len {
-            0 | 1 => self.layout = TileLayout::Single,
-            2 => self.layout = TileLayout::VSplit,
-            _ => self.layout = TileLayout::HSplit,
+        let new_layout = match len {
+            0 | 1 => TileLayout::Single,
+            2 => TileLayout::VSplit,
+            _ => TileLayout::HSplit,
+        };
+        self.layout = new_layout;
+        // Update workspace_layouts to track auto-computed layout
+        if self.active_workspace < self.workspace_layouts.len() {
+            self.workspace_layouts[self.active_workspace] = new_layout;
         }
     }
 
@@ -345,13 +353,14 @@ impl WindowManager {
         if self.workspaces[self.active_workspace].len() <= 1 {
             return;
         }
-        self.layout = match self.layout {
+        let next = match self.active_layout() {
             TileLayout::Single => TileLayout::VSplit,
             TileLayout::VSplit => TileLayout::HSplit,
             TileLayout::HSplit => TileLayout::Monocle,
             TileLayout::Monocle => TileLayout::Master,
             TileLayout::Master => TileLayout::Single,
         };
+        self.set_active_layout(next);
     }
 
     pub async fn toggle_scratch(&mut self) -> Result<()> {
@@ -494,6 +503,28 @@ impl WindowManager {
             self.update_layout();
         }
         removed
+    }
+
+    pub fn active_layout(&self) -> TileLayout {
+        self.workspace_layouts.get(self.active_workspace)
+            .copied()
+            .unwrap_or(TileLayout::Single)
+    }
+
+    pub fn set_active_layout(&mut self, layout: TileLayout) {
+        if self.active_workspace < self.workspace_layouts.len() {
+            self.workspace_layouts[self.active_workspace] = layout;
+            self.layout = layout;
+        }
+    }
+
+    pub fn set_workspace_layout(&mut self, ws: usize, layout: TileLayout) {
+        if ws < self.workspace_layouts.len() {
+            self.workspace_layouts[ws] = layout;
+            if ws == self.active_workspace {
+                self.layout = layout;
+            }
+        }
     }
 }
 

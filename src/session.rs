@@ -27,12 +27,18 @@ pub struct SavedSession {
     pub theme: String,
     #[serde(default = "default_layout")]
     pub layout: String,
+    #[serde(default = "default_workspace_layouts")]
+    pub workspace_layouts: Vec<String>,
     #[serde(default = "default_split_ratio")]
     pub split_ratio: u8,
 }
 
 fn default_layout() -> String {
     "single".to_string()
+}
+
+fn default_workspace_layouts() -> Vec<String> {
+    vec!["single".to_string(); 4]
 }
 
 fn default_split_ratio() -> u8 {
@@ -60,6 +66,7 @@ pub fn load_session() -> Result<SavedSession> {
             active_workspace: 0,
             theme: "night".to_string(),
             layout: "single".to_string(),
+            workspace_layouts: vec!["single".to_string(); 4],
             split_ratio: 5,
         });
     }

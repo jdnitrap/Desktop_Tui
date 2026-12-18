@@ -19,10 +19,10 @@ workspace = 0  # optional; currently only used as an in-range check
 - `"monocle"` — focused pane full-bleed
 - `"single"` — one pane
 
-Layout state is **global** on the daemon (`wm.layout`), not per-workspace.
-`ApplyLayout` sets that global layout. The optional `workspace` field is
-accepted and range-checked; it does not switch workspace or store a
-per-workspace layout yet. Session restore persists the global layout string.
+Layout state is **per-workspace** on the daemon. Each workspace has its own layout
+stored in `workspace_layouts`. `ApplyLayout` applies a layout to the specified
+workspace (or active workspace if `workspace` is omitted). Session restore
+persists per-workspace layouts in `workspace_layouts`.
 
 ## Applying Layouts
 
@@ -35,9 +35,12 @@ per-workspace layout yet. Session restore persists the global layout string.
 ```bash
 desktop-tui layout apply master
 desktop-tui layout apply vertical
+desktop-tui layout apply master --workspace 0
+desktop-tui layout apply hsplit --workspace 2
 ```
 
-There is no `--workspace` flag yet; omit it from scripts.
+The optional `--workspace N` flag applies the layout to workspace N (0-based).
+If omitted, the layout is applied to the active workspace.
 
 ## Examples
 

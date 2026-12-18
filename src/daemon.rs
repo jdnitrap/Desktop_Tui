@@ -34,8 +34,33 @@ impl Daemon {
             _ => ThemeMode::Night,
         };
 
+        let config = crate::config::Config::load().unwrap_or_default();
+
         let mut wm = WindowManager::new();
         let mut had_saved_windows = false;
+
+        // Restore workspace layouts from session
+        for (i, layout_str) in session.workspace_layouts.iter().enumerate() {
+            if i < 4 {
+                let layout = match layout_str.as_str() {
+                    "vsplit" => crate::wm::TileLayout::VSplit,
+                    "hsplit" => crate::wm::TileLayout::HSplit,
+                    "monocle" => crate::wm::TileLayout::Monocle,
+                    "master" => crate::wm::TileLayout::Master,
+                    _ => crate::wm::TileLayout::Single,
+                };
+                wm.workspace_layouts[i] = layout;
+            }
+        }
+
+        // Apply default_layout from config to override
+        if let Some(ref default_layout_str) = config.default_layout {
+            if let Ok(layout) = crate::layouts::layout_name_to_enum(default_layout_str) {
+                for i in 0..4 {
+                    wm.workspace_layouts[i] = layout;
+                }
+            }
+        }
 
         // Restore windows from saved session only if any exist
         for (ws_idx, workspace) in session.workspaces.iter().enumerate() {
@@ -75,14 +100,7 @@ impl Daemon {
         }
         wm.switch_workspace(session.active_workspace);
         wm.split_ratio = session.split_ratio;
-
-        wm.layout = match session.layout.as_str() {
-            "vsplit" => crate::wm::TileLayout::VSplit,
-            "hsplit" => crate::wm::TileLayout::HSplit,
-            "monocle" => crate::wm::TileLayout::Monocle,
-            "master" => crate::wm::TileLayout::Master,
-            _ => crate::wm::TileLayout::Single,
-        };
+        wm.layout = wm.active_layout();
 
         // Clear saved session after successful restore to avoid duplicates on next start
         if had_saved_windows {
@@ -91,6 +109,7 @@ impl Daemon {
                 active_workspace: 0,
                 theme: session.theme,
                 layout: "single".into(),
+                workspace_layouts: vec!["single".to_string(); 4],
                 split_ratio: session.split_ratio,
             };
             let _ = save_session(&empty_session);
@@ -816,7 +835,7 @@ async fn handle_client(
                                             if target_ws < wm_guard.workspaces.len() {
                                                 match crate::layouts::layout_name_to_enum(&layout_config.layout) {
                                                     Ok(layout) => {
-                                                        wm_guard.layout = layout;
+                                                        wm_guard.set_workspace_layout(target_ws, layout);
                                                     }
                                                     Err(e) => {
                                                         drop(wm_guard);
@@ -1144,11 +1163,22 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
         }
     });
 
+    let workspace_layouts: Vec<String> = wm.workspace_layouts.iter().map(|l| {
+        match l {
+            crate::wm::TileLayout::Single => "single",
+            crate::wm::TileLayout::VSplit => "vsplit",
+            crate::wm::TileLayout::HSplit => "hsplit",
+            crate::wm::TileLayout::Monocle => "monocle",
+            crate::wm::TileLayout::Master => "master",
+        }.to_string()
+    }).collect();
+
     DaemonState {
         workspaces,
         active_workspace: wm.active_workspace,
         theme: theme.to_string(),
         layout: layout.to_string(),
+        workspace_layouts,
         scratch,
         broadcast: wm.broadcast,
         split_ratio: wm.split_ratio,
@@ -1278,6 +1308,16 @@ async fn save_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
         })
         .collect();
 
+    let workspace_layouts: Vec<String> = wm.workspace_layouts.iter().map(|l| {
+        match l {
+            crate::wm::TileLayout::Single => "single",
+            crate::wm::TileLayout::VSplit => "vsplit",
+            crate::wm::TileLayout::HSplit => "hsplit",
+            crate::wm::TileLayout::Monocle => "monocle",
+            crate::wm::TileLayout::Master => "master",
+        }.to_string()
+    }).collect();
+
     let session = SavedSession {
         workspaces,
         active_workspace: wm.active_workspace,
@@ -1289,6 +1329,7 @@ async fn save_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
             crate::wm::TileLayout::Monocle => "monocle".to_string(),
             crate::wm::TileLayout::Master => "master".to_string(),
         },
+        workspace_layouts,
         split_ratio: wm.split_ratio,
     };
 

@@ -134,6 +134,8 @@ pub struct DaemonState {
     pub theme: String,
     pub layout: String,
     #[serde(default)]
+    pub workspace_layouts: Vec<String>,
+    #[serde(default)]
     pub scratch: Option<WindowSnapshot>,
     #[serde(default)]
     pub broadcast: bool,

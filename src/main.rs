@@ -85,16 +85,26 @@ async fn main() -> Result<()> {
         }
         Some("layout") => {
             if args.len() < 3 {
-                eprintln!("usage: desktop-tui layout apply <name>");
+                eprintln!("usage: desktop-tui layout apply <name> [--workspace N]");
                 std::process::exit(2);
             }
             match args[2].as_str() {
                 "apply" => {
                     if args.len() < 4 {
-                        eprintln!("usage: desktop-tui layout apply <name>");
+                        eprintln!("usage: desktop-tui layout apply <name> [--workspace N]");
                         std::process::exit(2);
                     }
-                    layout_apply_command(args[3].clone()).await?;
+                    let name = args[3].clone();
+                    let mut workspace = None;
+                    if args.len() >= 6 && args[4] == "--workspace" {
+                        if let Ok(ws) = args[5].parse::<u16>() {
+                            workspace = Some(ws);
+                        } else {
+                            eprintln!("Invalid workspace number: {}", args[5]);
+                            std::process::exit(2);
+                        }
+                    }
+                    layout_apply_command(name, workspace).await?;
                 }
                 _ => {
                     eprintln!("Unknown layout subcommand: {}", args[2]);
@@ -655,7 +665,7 @@ async fn broadcast_command() -> Result<()> {
     Ok(())
 }
 
-async fn layout_apply_command(name: String) -> Result<()> {
+async fn layout_apply_command(name: String, workspace: Option<u16>) -> Result<()> {
     let socket_path = daemon::socket_path()?;
 
     if !socket_path.exists() {
@@ -680,7 +690,7 @@ async fn layout_apply_command(name: String) -> Result<()> {
 
     let msg = ipc::ClientMessage::ApplyLayout {
         name: name.clone(),
-        workspace: None,
+        workspace,
     };
     let mut json = serde_json::to_string(&msg)?;
     json.push('\n');
