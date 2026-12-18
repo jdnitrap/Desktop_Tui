@@ -1,5 +1,31 @@
 # CHANGELOG
 
+## [Unreleased]
+
+### Added
+
+**Session & UX**
+- Scratch session persist — `Ctrl+Space s` toggle floating scratch pane now restores across daemon restart
+- Session discovery — `desktop-tui ls` / `list-sessions` command to view named sessions before attach
+- Focus mode — `Ctrl+Space z` hides dock and hints, maximizes focused pane for distraction-free editing
+
+**Web API & Auth**
+- `/api/grid` endpoint with optional `?window_id=` parameter for window-specific grid snapshots
+- `/ws/grid` WebSocket push stream for live grid updates
+- Optional Bearer token auth and `?token=` query parameter support; web-inject credential passing
+
+**Plugin System**
+- PluginHello FIFO detection with `--no-hello` flag to skip handshake
+- Plugin runner validates protocol handshake and message exchange
+
+**GUI & Floating Windows**
+- grim screenshot preview for GUI app windows
+- Float edge resize — drag window borders to adjust floating pane size
+- Multi-divider tile drag — drag multiple split edges simultaneously
+- Session GUI/float restore — GUI app placeholders and float state restored on daemon restart
+
+---
+
 ## [0.1.0] - 2026-12-17
 
 **Desktop_TUI MVP Release** — Full TTY desktop shell for NixOS with daemon/client architecture, tiling windows, launcher, and system integration.
