@@ -1621,3 +1621,68 @@ pub fn session_state_dir() -> Result<PathBuf> {
 pub fn is_daemon_running() -> bool {
     socket_path().map(|p| p.exists()).unwrap_or(false)
 }
+
+pub fn discover_sessions() -> Result<Vec<(String, bool)>> {
+    let runtime_dir = std::env::var("XDG_RUNTIME_DIR")
+        .unwrap_or_else(|_| "/tmp".to_string());
+    let runtime_path = PathBuf::from(runtime_dir.clone()).join("desktop-tui");
+
+    let mut sessions = vec![("default".to_string(), false)];
+    let mut seen = std::collections::HashSet::new();
+    seen.insert("default".to_string());
+
+    // Check default session socket (always at $XDG_RUNTIME_DIR/desktop-tui/socket)
+    let default_socket = PathBuf::from(runtime_dir.clone()).join("desktop-tui").join("socket");
+    if default_socket.exists() {
+        sessions[0].1 = true;
+    }
+
+    // Discover named sessions from XDG_RUNTIME_DIR
+    if let Ok(entries) = fs::read_dir(&runtime_path) {
+        for entry in entries.flatten() {
+            if let Ok(metadata) = entry.metadata() {
+                if metadata.is_dir() {
+                    if let Some(name) = entry.file_name().to_str() {
+                        if name.starts_with("session-") {
+                            let session_name = name.strip_prefix("session-").unwrap_or("").to_string();
+                            if !session_name.is_empty() && !seen.contains(&session_name) {
+                                let socket_path = entry.path().join("socket");
+                                let is_up = socket_path.exists();
+                                sessions.push((session_name.clone(), is_up));
+                                seen.insert(session_name);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Also check XDG_STATE_HOME for sessions that might have state but no socket
+    let state_home = std::env::var("XDG_STATE_HOME")
+        .unwrap_or_else(|_| format!("{}/.local/state", std::env::var("HOME").unwrap_or_else(|_| ".".to_string())));
+    let state_sessions_path = PathBuf::from(state_home).join("desktop-tui").join("sessions");
+
+    if let Ok(entries) = fs::read_dir(&state_sessions_path) {
+        for entry in entries.flatten() {
+            if let Ok(metadata) = entry.metadata() {
+                if metadata.is_dir() {
+                    if let Some(name) = entry.file_name().to_str() {
+                        if !seen.contains(name) {
+                            let session_name = name.to_string();
+                            let runtime_path = PathBuf::from(runtime_dir.clone())
+                                .join("desktop-tui")
+                                .join(format!("session-{}", session_name))
+                                .join("socket");
+                            let is_up = runtime_path.exists();
+                            sessions.push((session_name.clone(), is_up));
+                            seen.insert(session_name);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(sessions)
+}

@@ -1,6 +1,6 @@
 # Desktop_TUI — Feature Status
 
-Honest overview as of tip **`1b2d047`**.  
+Honest overview as of tip **`SESSION_LS`**.  
 See `README.md`, `docs/LAYOUTS.md`, `docs/PLUGIN_ABI.md`, `CHANGELOG.md`.
 
 **Platform:** Linux TTY desktop shell **aimed at NixOS** (flake, NixOS/HM modules, generation probes). Core daemon/PTY/tiling runs on generic Linux.
@@ -11,9 +11,9 @@ See `README.md`, `docs/LAYOUTS.md`, `docs/PLUGIN_ABI.md`, `CHANGELOG.md`.
 
 ### Core
 - Daemon + thin client over Unix socket; apps survive detach
-- Multi-client attach; named sessions (`--session` / `DTUI_SESSION`)
+- Multi-client attach; named sessions (`--session` / `DTUI_SESSION`); **`ls` / `list-sessions`**
 - Session restore: windows (title, command, cwd, `title_locked`, `is_floating`/`is_gui`), **scratch**, global/`split_ratio`
-- CLI: `daemon`, `attach`, `ps`, `kill`, `launch`, `msg` (Notify **or** raw `ClientMessage` JSON), `state`, `reload`, `broadcast`, `scratch`, `layout apply`, `dump-grid`, `gui-backend`, `gui-launch --dry-run`, `scan-graphics`, `plugin-run`
+- CLI: `daemon`, `attach`, `ps`, `kill`, `ls`, `launch`, `msg` (Notify **or** raw `ClientMessage` JSON), `state`, `reload`, `broadcast`, `scratch`, `layout apply`, `dump-grid`, `gui-backend`, `gui-launch --dry-run`, `scan-graphics`, `plugin-run`
 - Feature `web`: `web`, `web-inject` (optional axum)
 
 ### Terminal / PTY
@@ -38,7 +38,7 @@ See `README.md`, `docs/LAYOUTS.md`, `docs/PLUGIN_ABI.md`, `CHANGELOG.md`.
 - Web (feature): `/health`, `/api/state`, HTML, **`/ws`** control, **`/api/grid`** (+ `?window_id=`), **`/ws/grid`** push, optional **Bearer / `?token=`** auth (no full remote PTY attach)
 
 ### Labs (selected)
-`SMOKE_IPC_OK`, `LAYOUT_FILE_OK`, `FLOAT_*`, `RESTORE_*`, `RULES_OK`, `GUI_NEST_OK`, `IMAGES_OK`, `PLUGIN_OK`, `PLUGIN_HOST_OK`, `PLUGIN_HELLO_OK`, `WEB_OK`, `WEB_INPUT_OK`, `WEB_GRID_OK`, `WEB_GRID2_OK`, `WEB_GRID_WS_OK`, `WEB_AUTH_OK`, `GRAPHICS_DRAW_OK`, `GUI_EMBED_OK`, `GRIM_OK`, `FLOAT_RESIZE_OK`, `MULTI_EDGE_OK`, `SESSION_GUI_OK`, `SCRATCH_SESSION_OK`, …
+`SMOKE_IPC_OK`, `LAYOUT_FILE_OK`, `FLOAT_*`, `RESTORE_*`, `RULES_OK`, `GUI_NEST_OK`, `IMAGES_OK`, `PLUGIN_OK`, `PLUGIN_HOST_OK`, `PLUGIN_HELLO_OK`, `WEB_OK`, `WEB_INPUT_OK`, `WEB_GRID_OK`, `WEB_GRID2_OK`, `WEB_GRID_WS_OK`, `WEB_AUTH_OK`, `GRAPHICS_DRAW_OK`, `GUI_EMBED_OK`, `GRIM_OK`, `FLOAT_RESIZE_OK`, `MULTI_EDGE_OK`, `SESSION_GUI_OK`, `SCRATCH_SESSION_OK`, `SESSION_LS_OK`, …
 
 ---
 

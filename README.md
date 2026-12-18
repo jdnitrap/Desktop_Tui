@@ -140,10 +140,38 @@ desktop-tui kill
 # List running windows (daemon state)
 desktop-tui ps
 
+# List all known sessions with their status (up/down)
+desktop-tui ls
+
 # Detect graphics protocols in a data stream (Kitty APC, Sixel DCS)
 printf '\x1b_Ga=T;data\x1b\\' | desktop-tui scan-graphics
 # Output: kitty, sixel, or none
 ```
+
+### Named Sessions
+
+Desktop_TUI supports multiple independent daemon instances (named sessions). Each session has its own workspace, windows, and state file. Use `--session NAME` or the `DTUI_SESSION` environment variable to select a session:
+
+```bash
+# Start or attach the default session
+desktop-tui daemon
+desktop-tui attach
+
+# Start or attach a named session (e.g., "work")
+desktop-tui --session work daemon
+desktop-tui --session work attach
+
+# Or use environment variable
+DTUI_SESSION=work desktop-tui
+
+# List all sessions (default and named) with their status
+desktop-tui ls
+# Output: NAME    STATUS
+#         default up
+#         work    down
+```
+
+Session data is stored separately: socket in `$XDG_RUNTIME_DIR/desktop-tui/session-<name>/socket` and state in `$XDG_STATE_HOME/desktop-tui/sessions/<name>/`. Each session runs independently and can be killed without affecting others.
 
 ### IPC Socket
 

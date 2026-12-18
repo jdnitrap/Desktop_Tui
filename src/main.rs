@@ -84,6 +84,9 @@ async fn main() -> Result<()> {
         Some("broadcast") => {
             broadcast_command().await?;
         }
+        Some("ls") | Some("list-sessions") => {
+            ls_command().await?;
+        }
         Some("layout") => {
             if args.len() < 3 {
                 eprintln!("usage: desktop-tui layout apply <name> [--workspace N]");
@@ -661,6 +664,19 @@ async fn broadcast_command() -> Result<()> {
             eprintln!("Read error: {}", e);
             std::process::exit(1);
         }
+    }
+
+    Ok(())
+}
+
+async fn ls_command() -> Result<()> {
+    let sessions = daemon::discover_sessions()?;
+
+    println!("NAME      STATUS");
+    println!("--------  ------");
+    for (name, is_up) in sessions {
+        let status = if is_up { "up" } else { "down" };
+        println!("{:<8}  {}", name, status);
     }
 
     Ok(())
