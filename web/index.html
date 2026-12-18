@@ -73,11 +73,71 @@
         <option value="">Focused window</option>
       </select>
     </label>
+    <label style="margin-left: 1em;">
+      <input type="checkbox" id="liveWSCheckbox">
+      Live WS grid
+    </label>
   </div>
   <pre id="grid">Loading...</pre>
 
   <script>
     let selectedWindowId = '';
+    let wsGridSocket = null;
+    let liveWSEnabled = false;
+
+    const closeWSGrid = () => {
+      if (wsGridSocket) {
+        wsGridSocket.close();
+        wsGridSocket = null;
+      }
+    };
+
+    const connectWSGrid = () => {
+      closeWSGrid();
+
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const port = window.location.port || (window.location.protocol === 'https:' ? 443 : 80);
+      const windowIdParam = selectedWindowId ? `?window_id=${encodeURIComponent(selectedWindowId)}` : '';
+      const url = `${protocol}//127.0.0.1:${port}/ws/grid${windowIdParam}`;
+
+      wsGridSocket = new WebSocket(url);
+
+      wsGridSocket.onopen = () => {
+        console.log('WS grid connected');
+      };
+
+      wsGridSocket.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data.error) {
+            document.getElementById('grid').textContent = `Error: ${data.error}`;
+            liveWSEnabled = false;
+            document.getElementById('liveWSCheckbox').checked = false;
+          } else {
+            const lines = [];
+            lines.push(`window: ${data.window_id} (${data.title || '(untitled)'})`);
+            lines.push(`size: ${data.cols}x${data.rows}`);
+            lines.push('');
+            if (data.lines && Array.isArray(data.lines)) {
+              lines.push(...data.lines);
+            }
+            document.getElementById('grid').textContent = lines.join('\n');
+          }
+        } catch (e) {
+          document.getElementById('grid').textContent = `Error parsing: ${e.message}`;
+        }
+      };
+
+      wsGridSocket.onerror = () => {
+        console.error('WS grid error');
+        document.getElementById('grid').textContent = 'WebSocket error';
+      };
+
+      wsGridSocket.onclose = () => {
+        console.log('WS grid closed');
+        wsGridSocket = null;
+      };
+    };
 
     const updateWindowSelector = async () => {
       try {
@@ -142,6 +202,8 @@
     };
 
     const fetchGrid = async () => {
+      if (liveWSEnabled) return;
+
       try {
         const url = selectedWindowId
           ? `/api/grid?window_id=${encodeURIComponent(selectedWindowId)}`
@@ -203,7 +265,21 @@
     
     document.getElementById('windowSelect').addEventListener('change', (e) => {
       selectedWindowId = e.target.value;
-      fetchGrid();
+      if (liveWSEnabled) {
+        connectWSGrid();
+      } else {
+        fetchGrid();
+      }
+    });
+
+    document.getElementById('liveWSCheckbox').addEventListener('change', (e) => {
+      liveWSEnabled = e.target.checked;
+      if (liveWSEnabled) {
+        connectWSGrid();
+      } else {
+        closeWSGrid();
+        fetchGrid();
+      }
     });
 
     fetchState();

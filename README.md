@@ -194,7 +194,8 @@ desktop-tui web --port 8080
 - `GET /api/state` — JSON daemon state (workspaces, windows, active_workspace, theme, layout)
 - `GET /api/grid` — JSON snapshot of focused window's PTY grid (read-only text content, cols, rows); optional `?window_id=UUID` for a specific window (404 if missing)
 - `GET /ws` — WebSocket endpoint for remote control (send ClientMessage JSON, receive DaemonMessage responses)
-- `GET /` — HTML page with state display, grid snapshot, and remote launch form
+- `GET /ws/grid` — WebSocket push of PTY grid snapshots (~500ms); optional `?window_id=UUID` (same JSON as `/api/grid`)
+- `GET /` — HTML page with state display, grid snapshot (optional Live WS grid), and remote launch form
 
 **Remote Control via WebSocket:**
 

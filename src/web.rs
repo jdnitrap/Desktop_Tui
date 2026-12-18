@@ -29,6 +29,7 @@ pub async fn serve(port: u16) -> Result<()> {
         .route("/api/state", get(state_handler))
         .route("/api/grid", get(grid_handler))
         .route("/ws", get(ws_handler))
+        .route("/ws/grid", get(ws_grid_handler))
         .route("/", get(index_handler));
 
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
@@ -85,9 +86,13 @@ async fn ws_handler(ws: WebSocketUpgrade) -> impl IntoResponse {
     ws.on_upgrade(handle_ws_connection)
 }
 
+async fn ws_grid_handler(Query(params): Query<GridQuery>, ws: WebSocketUpgrade) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| handle_ws_grid_connection(socket, params.window_id))
+}
+
 async fn handle_ws_connection(socket: WebSocket) {
     let (mut sender, mut receiver) = socket.split();
-    
+
     // Connect to daemon once per WS session
     let socket_path = match daemon::socket_path() {
         Ok(path) => path,
@@ -214,6 +219,74 @@ async fn handle_ws_connection(socket: WebSocket) {
                 break;
             }
             _ => {}
+        }
+    }
+}
+
+const GRID_PUSH_INTERVAL_MS: u64 = 500;
+
+async fn handle_ws_grid_connection(socket: WebSocket, window_id: Option<String>) {
+    let (mut sender, mut _receiver) = socket.split();
+
+    if let Some(ref id) = window_id {
+        if !id.is_empty() {
+            let state = match get_daemon_state().await {
+                Ok(s) => s,
+                Err(_) => {
+                    let _ = sender.send(axum::extract::ws::Message::Text(
+                        json!({"error": "daemon not running"}).to_string()
+                    )).await;
+                    return;
+                }
+            };
+
+            let found = state.workspaces.iter().any(|ws| {
+                ws.windows.iter().any(|w| w.id == *id)
+            });
+
+            if !found {
+                let _ = sender.send(axum::extract::ws::Message::Text(
+                    json!({"error": "window not found"}).to_string()
+                )).await;
+                return;
+            }
+        }
+    }
+
+    let mut interval = tokio::time::interval(
+        std::time::Duration::from_millis(GRID_PUSH_INTERVAL_MS)
+    );
+
+    loop {
+        interval.tick().await;
+
+        let grid_json = match window_id {
+            Some(ref id) if !id.is_empty() => {
+                match get_daemon_grid_by_id(id).await {
+                    Ok(g) => g,
+                    Err(_) => {
+                        let _ = sender.send(axum::extract::ws::Message::Text(
+                            json!({"error": "window not found"}).to_string()
+                        )).await;
+                        break;
+                    }
+                }
+            }
+            _ => {
+                match get_daemon_grid().await {
+                    Ok(g) => g,
+                    Err(_) => {
+                        let _ = sender.send(axum::extract::ws::Message::Text(
+                            json!({"error": "daemon not running"}).to_string()
+                        )).await;
+                        break;
+                    }
+                }
+            }
+        };
+
+        if sender.send(axum::extract::ws::Message::Text(grid_json.to_string())).await.is_err() {
+            break;
         }
     }
 }
