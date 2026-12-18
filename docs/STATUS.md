@@ -1,6 +1,6 @@
 # Desktop_TUI — Feature Status
 
-Honest overview as of tip **`e21d41e`**.  
+Honest overview as of tip **`WEB_GRID2`** (post-SESSION_GUI).  
 See `README.md`, `docs/LAYOUTS.md`, `docs/PLUGIN_ABI.md`, `CHANGELOG.md`.
 
 **Platform:** Linux TTY desktop shell **aimed at NixOS** (flake, NixOS/HM modules, generation probes). Core daemon/PTY/tiling runs on generic Linux.
@@ -35,10 +35,10 @@ See `README.md`, `docs/LAYOUTS.md`, `docs/PLUGIN_ABI.md`, `CHANGELOG.md`.
 
 ### Chrome / system / web
 - Ember Night/Print; hints strip; tray chips; SystemInfo; systemd/generation toasts
-- Web (feature): `/health`, `/api/state`, HTML, **`/ws`** control (no full remote PTY attach)
+- Web (feature): `/health`, `/api/state`, HTML, **`/ws`** control, **`/api/grid`** (+ optional `?window_id=`) (no full remote PTY attach)
 
 ### Labs (selected)
-`SMOKE_IPC_OK`, `LAYOUT_FILE_OK`, `FLOAT_*`, `RESTORE_*`, `RULES_OK`, `GUI_NEST_OK`, `IMAGES_OK`, `PLUGIN_OK`, `PLUGIN_HOST_OK`, `WEB_OK`, `WEB_INPUT_OK`, `GRAPHICS_DRAW_OK`, `GUI_EMBED_OK`, …
+`SMOKE_IPC_OK`, `LAYOUT_FILE_OK`, `FLOAT_*`, `RESTORE_*`, `RULES_OK`, `GUI_NEST_OK`, `IMAGES_OK`, `PLUGIN_OK`, `PLUGIN_HOST_OK`, `WEB_OK`, `WEB_INPUT_OK`, `WEB_GRID_OK`, `WEB_GRID2_OK`, `GRAPHICS_DRAW_OK`, `GUI_EMBED_OK`, `GRIM_OK`, `FLOAT_RESIZE_OK`, `MULTI_EDGE_OK`, `SESSION_GUI_OK`, …
 
 ---
 
@@ -47,12 +47,12 @@ See `README.md`, `docs/LAYOUTS.md`, `docs/PLUGIN_ABI.md`, `CHANGELOG.md`.
 | Area | Works | Gap |
 |------|--------|-----|
 | Layout | Per-workspace layouts + optional `default_layout` + `split_ratio` | Drag edges/float done in WM; see Float/tiles |
-| Float / tiles | Toggle, hit-test, keyboard ratio, **float drag** + **tile-edge drag** + **float edge resize** | Multi-edge / free float size still limited |
+| Float / tiles | Toggle, hit-test, keyboard ratio, **float drag** + **tile-edge drag** + **float edge resize** + **multi-divider** | Free-form float size beyond edges still limited |
 | Graphics | Detect + halfblock preview | No real pixel decode / in-grid blit |
 | GUI | cage or labwc nested + placeholder window + **grim snapshot** | No DRM embed; weston detect-only |
-| Web | State + WS + **read-only `/api/grid`** snapshot | No full remote attach / binary graphics stream |
+| Web | State + WS + **`/api/grid`** (+ `?window_id=` picker) | No WS grid push / full remote attach / binary graphics |
 | gpm | `--features gpm` `/dev/gpmdata` | Needs `gpm -R` |
-| Session | Titles/cwd/float/layout/ratio | Fresh processes only |
+| Session | Titles/cwd/float geom/`is_gui` placeholders/layout/ratio | Fresh PTY processes only |
 | NixOS rebuild | Copy command | No privileged switch from TUI |
 
 ---

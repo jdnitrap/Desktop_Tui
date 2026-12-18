@@ -7,15 +7,21 @@ use axum::{
     Router,
     http::StatusCode,
     Json,
-    extract::ws::{WebSocket, WebSocketUpgrade},
+    extract::{ws::{WebSocket, WebSocketUpgrade}, Query},
 };
 use serde_json::json;
+use serde::Deserialize;
 use std::net::SocketAddr;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use futures_util::{sink::SinkExt, stream::StreamExt};
 use crate::ipc;
 use crate::daemon;
+
+#[derive(Deserialize)]
+pub struct GridQuery {
+    window_id: Option<String>,
+}
 
 pub async fn serve(port: u16) -> Result<()> {
     let app = Router::new()
@@ -56,12 +62,21 @@ async fn index_handler() -> impl IntoResponse {
     )
 }
 
-async fn grid_handler() -> impl IntoResponse {
-    match get_daemon_grid().await {
-        Ok(grid_json) => (StatusCode::OK, Json(grid_json)).into_response(),
-        Err(_) => {
-            (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "daemon not running"})))
-                .into_response()
+async fn grid_handler(Query(params): Query<GridQuery>) -> impl IntoResponse {
+    match params.window_id {
+        Some(window_id) => match get_daemon_grid_by_id(&window_id).await {
+            Ok(grid_json) => (StatusCode::OK, Json(grid_json)).into_response(),
+            Err(_) => {
+                (StatusCode::NOT_FOUND, Json(json!({"error": "window not found"})))
+                    .into_response()
+            }
+        },
+        None => match get_daemon_grid().await {
+            Ok(grid_json) => (StatusCode::OK, Json(grid_json)).into_response(),
+            Err(_) => {
+                (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "daemon not running"})))
+                    .into_response()
+            }
         }
     }
 }
@@ -308,6 +323,47 @@ async fn get_daemon_grid() -> Result<serde_json::Value> {
     }
 }
 
+async fn get_daemon_grid_by_id(target_window_id: &str) -> Result<serde_json::Value> {
+    let state = get_daemon_state().await?;
+
+    for workspace in &state.workspaces {
+        if let Some(window) = workspace.windows.iter().find(|w| w.id == target_window_id) {
+            let (cols, rows, lines) = if let Some(grid) = &window.grid {
+                let lines: Vec<String> = grid
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        row.iter()
+                            .map(|cell| cell.c)
+                            .collect::<String>()
+                            .trim_end()
+                            .to_string()
+                    })
+                    .collect();
+                (grid.width as u32, grid.height as u32, lines)
+            } else if let Some(buffer) = &window.screen_buffer {
+                let lines: Vec<String> = buffer
+                    .lines()
+                    .map(|l| l.to_string())
+                    .collect();
+                (80u32, (lines.len() as u32).max(24), lines)
+            } else {
+                (80u32, 24u32, vec![])
+            };
+
+            return Ok(json!({
+                "window_id": window.id,
+                "title": window.title,
+                "cols": cols,
+                "rows": rows,
+                "lines": lines
+            }));
+        }
+    }
+
+    anyhow::bail!("window not found");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -318,5 +374,20 @@ mod tests {
             .route("/health", get(health_handler))
             .route("/api/grid", get(grid_handler))
             .route("/ws", get(ws_handler));
+    }
+
+    #[test]
+    fn test_grid_query_parsing() {
+        let query_no_param: GridQuery = serde_json::from_str("{}").unwrap();
+        assert_eq!(query_no_param.window_id, None);
+
+        let query_with_param: GridQuery = serde_json::from_str(r#"{"window_id":"abc123"}"#).unwrap();
+        assert_eq!(query_with_param.window_id, Some("abc123".to_string()));
+    }
+
+    #[test]
+    fn test_grid_query_with_empty_window_id() {
+        let query: GridQuery = serde_json::from_str(r#"{"window_id":""}"#).unwrap();
+        assert_eq!(query.window_id, Some("".to_string()));
     }
 }
