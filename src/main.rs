@@ -18,6 +18,9 @@ mod alacritty_vt;
 mod input;
 mod vt_graphics;
 
+#[cfg(feature = "web")]
+mod web;
+
 use anyhow::Result;
 use std::env;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -121,6 +124,10 @@ async fn main() -> Result<()> {
         }
         Some("state") => {
             state_command().await?;
+        }
+        #[cfg(feature = "web")]
+        Some("web") => {
+            web_command(args).await?;
         }
         _ => {
             ensure_daemon_process().await?;
@@ -764,5 +771,29 @@ async fn scan_graphics_command() -> Result<()> {
         }
     }
 
+    Ok(())
+}
+
+#[cfg(feature = "web")]
+async fn web_command(args: Vec<String>) -> Result<()> {
+    let mut port: u16 = 7700;
+    let mut i = 2;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--port" => {
+                if i + 1 >= args.len() {
+                    eprintln!("usage: desktop-tui web [--port PORT]");
+                    std::process::exit(2);
+                }
+                port = args[i + 1].parse()?;
+                i += 2;
+            }
+            _ => {
+                eprintln!("usage: desktop-tui web [--port PORT]");
+                std::process::exit(2);
+            }
+        }
+    }
+    web::serve(port).await?;
     Ok(())
 }

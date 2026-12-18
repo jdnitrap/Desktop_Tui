@@ -151,6 +151,31 @@ printf '\x1b_Ga=T;data\x1b\\' | desktop-tui scan-graphics
 - Permissions: `0700` (only owner can connect)
 - Messages: JSON-serialized events, one per line
 
+### Web Server (read-only state)
+
+The daemon can expose a simple HTTP server for read-only state inspection (compile with `--features web`):
+
+```bash
+# Build with web feature
+cargo build --features web
+
+# Start web server on default port 7700
+desktop-tui web
+
+# Or specify a custom port
+desktop-tui web --port 8080
+```
+
+**Endpoints:**
+- `GET /health` — `200 ok` (always available)
+- `GET /api/state` — JSON daemon state (workspaces, windows, active_workspace, theme, layout)
+- `GET /` — Tiny HTML page that polls `/api/state` every 2 seconds
+
+**Notes:**
+- Web server binds to `127.0.0.1` (localhost only)
+- Requires running daemon on the same host
+- No remote input / keyboard / PTY attach (read-only)
+
 ## Quickstart
 
 1. **Start the daemon:**

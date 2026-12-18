@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>desktop-tui</title>
+  <style>
+    body {
+      font-family: monospace;
+      background: #1a1a1a;
+      color: #e8e8e8;
+      padding: 1em;
+      margin: 0;
+    }
+    pre {
+      background: #0a0a0a;
+      padding: 0.5em;
+      border-radius: 4px;
+      overflow-x: auto;
+    }
+  </style>
+</head>
+<body>
+  <h1>desktop-tui</h1>
+  <pre id="state">Loading...</pre>
+  <script>
+    const fetchState = async () => {
+      try {
+        const res = await fetch('/api/state');
+        const data = await res.json();
+        const lines = [];
+        lines.push(`active_workspace: ${data.active_workspace}`);
+        if (data.workspaces && data.workspaces.length > 0) {
+          lines.push('windows:');
+          data.workspaces.forEach((ws, i) => {
+            if (ws.windows && ws.windows.length > 0) {
+              ws.windows.forEach(w => {
+                lines.push(`  [ws ${i}] ${w.title || '(untitled)'}`);
+              });
+            }
+          });
+        }
+        document.getElementById('state').textContent = lines.join('\n');
+      } catch (e) {
+        document.getElementById('state').textContent = `Error: ${e.message}`;
+      }
+    };
+    fetchState();
+    setInterval(fetchState, 2000);
+  </script>
+</body>
+</html>

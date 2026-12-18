@@ -66,6 +66,7 @@ See `README.md` for install and usage, `docs/LAYOUTS.md` for layout files, `CHAN
 | GUI apps | Reuse `DISPLAY`/`WAYLAND_DISPLAY`; else **cage** nested (`gui-backend` / `gui-launch --dry-run`) | No TUI framebuffer embed; labwc/weston detect-only |
 | NixOS rebuild | Copy command string | No privileged rebuild/switch from the TUI |
 | Session restore | Layout + titles + cwd + float flag | Fresh processes (no full env/PTY resurrection) |
+| Web | `desktop-tui web` read-only state (feature `web`) | No remote input / keyboard / PTY attach |
 | Tile size | Equal splits / master ratio | No keyboard or drag split-ratio adjust |
 
 ---
@@ -74,7 +75,6 @@ See `README.md` for install and usage, `docs/LAYOUTS.md` for layout files, `CHAN
 
 - Nested Wayland/X for GUI-in-TTY
 - Kitty / Sixel **in-grid rendering** (detection + toast + `scan-graphics` CLI done; see Partial)
-- Web client
 - Desktop icons / wallpaper widgets
 - Drag-to-resize tile edges
 - Shared multi-client cursor/presence

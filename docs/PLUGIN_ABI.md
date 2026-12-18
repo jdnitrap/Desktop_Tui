@@ -78,6 +78,10 @@ Do **not** rely on:
 
 Variants not in the stable operations list may move or disappear in v0 patches without warning.
 
+## HTTP vs Plugin ABI
+
+The optional **web server** (`desktop-tui web`, feature `web`) is **not** part of the plugin ABI contract. HTTP endpoints are for browser/agent read-only inspection only; they offer no stability guarantee and may change without notice. Helpers and automation must use the socket protocol defined above.
+
 ## Future: v1
 
 Future versions may add:
