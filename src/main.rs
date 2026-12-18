@@ -127,6 +127,9 @@ async fn main() -> Result<()> {
         Some("state") => {
             state_command().await?;
         }
+        Some("plugin-run") => {
+            plugin_run_command(args).await?
+        }
         #[cfg(feature = "web")]
         Some("web-inject") => {
             web_inject_command(args).await?
@@ -850,4 +853,80 @@ async fn web_inject_command(args: Vec<String>) -> Result<()> {
     }
     
     Ok(())
+}
+
+async fn plugin_run_command(args: Vec<String>) -> Result<()> {
+    if args.len() < 2 {
+        eprintln!("usage: desktop-tui plugin-run [--timeout SECS] [--] <command> [args...]");
+        std::process::exit(2);
+    }
+
+    let mut timeout_secs: Option<u64> = None;
+    let mut cmd_start = 2;
+
+    // Parse optional --timeout
+    if args.len() > 2 && args[2] == "--timeout" {
+        if args.len() < 4 {
+            eprintln!("usage: desktop-tui plugin-run [--timeout SECS] [--] <command> [args...]");
+            std::process::exit(2);
+        }
+        timeout_secs = Some(args[3].parse()?);
+        cmd_start = 4;
+    }
+
+    // Skip optional --
+    if cmd_start < args.len() && args[cmd_start] == "--" {
+        cmd_start += 1;
+    }
+
+    if cmd_start >= args.len() {
+        eprintln!("usage: desktop-tui plugin-run [--timeout SECS] [--] <command> [args...]");
+        std::process::exit(2);
+    }
+
+    // Check daemon is reachable
+    let socket_path = daemon::socket_path()?;
+    if !socket_path.exists() {
+        eprintln!("error: daemon not running");
+        std::process::exit(1);
+    }
+
+    // Build child environment
+    let exe = env::current_exe()?;
+    let socket_str = socket_path.to_string_lossy().to_string();
+    let session_name = env::var("DTUI_SESSION").unwrap_or_else(|_| "default".to_string());
+
+    let mut child = std::process::Command::new(&args[cmd_start])
+        .args(&args[cmd_start + 1..])
+        .env("DTUI_BIN", exe.to_string_lossy().to_string())
+        .env("DTUI_SOCKET", socket_str)
+        .env("DTUI_SESSION", session_name)
+        .env("DTUI_PLUGIN_ABI", "plugin-abi-v0")
+        .spawn()?;
+
+    // Wait for child with optional timeout
+    let exit_status = if let Some(timeout) = timeout_secs {
+        let start = std::time::Instant::now();
+        loop {
+            match child.try_wait()? {
+                Some(status) => break status,
+                None => {
+                    if start.elapsed().as_secs() >= timeout {
+                        child.kill()?;
+                        child.wait()?;
+                        std::process::exit(124); // Timeout exit code
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
+        }
+    } else {
+        child.wait()?
+    };
+
+    if let Some(code) = exit_status.code() {
+        std::process::exit(code);
+    } else {
+        std::process::exit(1);
+    }
 }

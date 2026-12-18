@@ -151,6 +151,29 @@ printf '\x1b_Ga=T;data\x1b\\' | desktop-tui scan-graphics
 - Permissions: `0700` (only owner can connect)
 - Messages: JSON-serialized events, one per line
 
+### Plugin Host (subprocess interface)
+
+Extend desktop-tui with external helpers (bash, Python, etc.) via subprocess plugins:
+
+```bash
+# Run a plugin script with stable plugin env
+desktop-tui plugin-run ./my-helper.sh
+
+# Run with timeout (kills plugin after N seconds)
+desktop-tui plugin-run --timeout 30 ./slow-helper.sh
+```
+
+Inside a plugin subprocess, these environment variables are available:
+
+- `DTUI_BIN` — Path to desktop-tui binary (can call `$DTUI_BIN state`, `$DTUI_BIN msg`, etc.)
+- `DTUI_SOCKET` — Daemon socket path
+- `DTUI_SESSION` — Current session name
+- `DTUI_PLUGIN_ABI` — API version (`plugin-abi-v0`)
+
+Plugins inherit stdin/stdout/stderr and can interact with the terminal, call system commands, or use the daemon IPC via `$DTUI_BIN`.
+
+For details, see `docs/PLUGIN_ABI.md` and `examples/dtui-plugin-host-demo.sh`.
+
 ### Web Server (read-only state)
 
 The daemon can expose a simple HTTP server for state inspection and remote control via WebSocket (compile with `--features web`):
