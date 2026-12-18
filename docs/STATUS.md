@@ -62,7 +62,7 @@ See `README.md` for install and usage, `docs/LAYOUTS.md` for layout files, `CHAN
 | Layout files | Apply global enum | No real per-workspace layout map; no `default_layout` in config; CLI `--workspace` not implemented |
 | Hints | Config + prefix help | Hint row can disagree with daemon mouse / PTY `content_size` math |
 | gpm | Feature `gpm` reads `/dev/gpmdata` repeater events | Needs `gpm -R` running; default build unaffected |
-| Graphics | Kitty APC / Sixel DCS detected in PTY; toast + `scan-graphics` | No in-grid pixel render |
+| Graphics | Detection + halfblock/ASCII `preview_graphics` via `scan-graphics` | No real pixel decode / in-grid blit |
 | GUI apps | Reuse `DISPLAY`/`WAYLAND_DISPLAY`; else **cage** nested (`gui-backend` / `gui-launch --dry-run`) | No TUI framebuffer embed; labwc/weston detect-only |
 | NixOS rebuild | Copy command string | No privileged rebuild/switch from the TUI |
 | Session restore | Layout + titles + cwd + float flag | Fresh processes (no full env/PTY resurrection) |

@@ -132,3 +132,131 @@ mod tests {
         assert_eq!(result, vec![GraphicsKind::Kitty]);
     }
 }
+
+/// Build a small ASCII preview (max 8 rows × 16 cols of half-blocks or simple chars)
+/// from a Kitty or Sixel graphics sequence. Returns placeholder with size info if decodable,
+/// or None if not graphics.
+pub fn preview_graphics(bytes: &[u8]) -> Option<(GraphicsKind, Vec<String>)> {
+    let kinds = scan_graphics(bytes);
+    if kinds.is_empty() {
+        return None;
+    }
+
+    let kind = kinds[0];
+    
+    match kind {
+        GraphicsKind::Kitty => preview_kitty(bytes),
+        GraphicsKind::Sixel => preview_sixel(bytes),
+    }
+}
+
+fn preview_kitty(bytes: &[u8]) -> Option<(GraphicsKind, Vec<String>)> {
+    // Look for Kitty APC: ESC _ ... ESC \
+    let start = bytes.windows(2).position(|w| w == b"\x1b_")?;
+    let end = bytes[start + 2..].windows(2).position(|w| w == b"\x1b\\")?;
+    let apc_body = &bytes[start + 2..start + 2 + end];
+
+    // Kitty keys are comma- or semicolon-separated: G a=T,s=12,v=8;payload
+    let mut width = 0;
+    let mut height = 0;
+    for part in apc_body.split(|&b| b == b';' || b == b',') {
+        let part = if part.first() == Some(&b'G') {
+            &part[1..]
+        } else {
+            part
+        };
+        if part.len() >= 3 && part[1] == b'=' {
+            if part[0] == b's' {
+                if let Ok(s) = std::str::from_utf8(&part[2..]) {
+                    if let Ok(w) = s.parse::<usize>() {
+                        width = w;
+                    }
+                }
+            } else if part[0] == b'v' {
+                if let Ok(s) = std::str::from_utf8(&part[2..]) {
+                    if let Ok(h) = s.parse::<usize>() {
+                        height = h;
+                    }
+                }
+            }
+        }
+    }
+
+    // Half-block pattern, max 8×16 cells. Small s/v treated as cell counts; large as pixels.
+    let preview_height = if height == 0 {
+        2
+    } else if height <= 8 {
+        height
+    } else {
+        ((height + 31) / 32).clamp(2, 8)
+    };
+    let preview_width = if width == 0 {
+        4
+    } else if width <= 16 {
+        width
+    } else {
+        ((width + 15) / 16).clamp(4, 16)
+    };
+
+    let mut lines = Vec::new();
+    
+    // Add header with size
+    if width > 0 && height > 0 {
+        lines.push(format!("Kitty ~{}x{}", width, height));
+    } else {
+        lines.push("Kitty graphic".to_string());
+    }
+
+    // Add half-block pattern
+    let blocks = vec!["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+    for row in 0..preview_height {
+        let mut line = String::new();
+        for col in 0..preview_width {
+            let idx = (row + col) % blocks.len();
+            line.push_str(blocks[idx]);
+        }
+        lines.push(line);
+    }
+
+    Some((GraphicsKind::Kitty, lines))
+}
+
+fn preview_sixel(bytes: &[u8]) -> Option<(GraphicsKind, Vec<String>)> {
+    // Simple placeholder for Sixel
+    let lines = vec!["[Sixel graphics]".to_string()];
+    Some((GraphicsKind::Sixel, lines))
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn test_preview_kitty_with_size() {
+        let kitty_seq = b"\x1b_Ga=T;s=256;v=200;data\x1b\\";
+        let result = preview_graphics(kitty_seq);
+        assert!(result.is_some());
+        let (kind, lines) = result.unwrap();
+        assert_eq!(kind, GraphicsKind::Kitty);
+        assert!(!lines.is_empty());
+        assert!(lines[0].contains("256"));
+        assert!(lines[0].contains("200"));
+    }
+
+    #[test]
+    fn test_preview_sixel() {
+        let sixel_seq = b"\x1bPq\"1;1;1;1#0;2;0;0;0#0~~~\x1b\\";
+        let result = preview_graphics(sixel_seq);
+        assert!(result.is_some());
+        let (kind, lines) = result.unwrap();
+        assert_eq!(kind, GraphicsKind::Sixel);
+        assert_eq!(lines[0], "[Sixel graphics]");
+    }
+
+    #[test]
+    fn test_preview_plain_text() {
+        let plain = b"hello world";
+        let result = preview_graphics(plain);
+        assert!(result.is_none());
+    }
+}

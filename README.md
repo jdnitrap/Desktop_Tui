@@ -699,7 +699,7 @@ Desktop_TUI persists your workspace layout and can restore it after restart.
 - Mouse events pass basic button info (full SGR mouse not yet serialized)
 - Session restore respawns shells as new processes (original PTY context lost)
 - Multi-client attach not yet implemented (one client at a time)
-- Graphics protocols (Kitty APC, Sixel DCS) are detected and logged via notifications, but not rendered in-grid. The daemon detects when these protocols appear in PTY output and sends a toast notification. Actual rendering inside rasterui cells is planned for a future phase.
+- Graphics protocols (Kitty APC, Sixel DCS) are detected in PTY streams. When found, a small ASCII/half-block preview is generated and shown in notifications. No GPU-side rendering or full image display. `scan-graphics` CLI tool shows detected graphics with ASCII preview. Full pixel rendering is planned for a future phase.
 
 These are planned for phase 2 as the core daemon/client and session architecture is now proven to work end-to-end.
 

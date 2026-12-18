@@ -774,8 +774,24 @@ async fn scan_graphics_command() -> Result<()> {
     } else {
         for kind in &graphics {
             match kind {
-                vt_graphics::GraphicsKind::Kitty => println!("kitty"),
-                vt_graphics::GraphicsKind::Sixel => println!("sixel"),
+                vt_graphics::GraphicsKind::Kitty => {
+                    println!("kitty");
+                    if let Some((_, lines)) = vt_graphics::preview_graphics(&buf[..n]) {
+                        println!("preview:");
+                        for line in lines {
+                            println!("{}", line);
+                        }
+                    }
+                }
+                vt_graphics::GraphicsKind::Sixel => {
+                    println!("sixel");
+                    if let Some((_, lines)) = vt_graphics::preview_graphics(&buf[..n]) {
+                        println!("preview:");
+                        for line in lines {
+                            println!("{}", line);
+                        }
+                    }
+                }
             }
         }
     }
