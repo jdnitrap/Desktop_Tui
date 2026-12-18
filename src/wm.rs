@@ -21,6 +21,18 @@ pub enum TileLayout {
     Master,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FloatEdge {
+    N,
+    S,
+    E,
+    W,
+    NE,
+    NW,
+    SE,
+    SW,
+}
+
 pub struct ManagedWindow {
     pub id: String,
     pub title: String,
@@ -35,6 +47,8 @@ pub struct ManagedWindow {
     pub gui_pid: Option<u32>,
     pub float_ox: Option<i16>,
     pub float_oy: Option<i16>,
+    pub float_w: Option<u16>,
+    pub float_h: Option<u16>,
     pub gui_preview: Option<Vec<String>>,
 }
 
@@ -53,6 +67,7 @@ pub struct WindowManager {
     pub edge_drag_active: bool,
     pub last_mouse_col: u16,
     pub last_mouse_row: u16,
+    pub float_resize_edge: Option<FloatEdge>,
 }
 
 impl WindowManager {
@@ -74,6 +89,7 @@ impl WindowManager {
             edge_drag_active: false,
             last_mouse_col: 0,
             last_mouse_row: 0,
+            float_resize_edge: None,
         }
     }
 
@@ -145,6 +161,8 @@ impl WindowManager {
             gui_pid: None,
             float_ox: None,
             float_oy: None,
+            float_w: None,
+            float_h: None,
             gui_preview: None,
         });
         self.update_layout();
@@ -415,6 +433,8 @@ impl WindowManager {
                 gui_pid: None,
                 float_ox: None,
                 float_oy: None,
+                float_w: None,
+                float_h: None,
                 gui_preview: None,
             });
         }
@@ -743,6 +763,43 @@ pub fn float_overlay_rect_with_offset(
     (x, y, fw, fh)
 }
 
+pub fn float_rect_for_window(w: &ManagedWindow, ws_x: u16, ws_y: u16, ws_w: u16, ws_h: u16) -> (u16, u16, u16, u16) {
+    let (base_x, base_y, default_w, default_h) = float_overlay_rect(ws_x, ws_y, ws_w, ws_h);
+    let fw = w.float_w.unwrap_or(default_w).min(ws_w);
+    let fh = w.float_h.unwrap_or(default_h).min(ws_h);
+    let x = if let Some(ox) = w.float_ox {
+        ((base_x as i16 + ox).max(ws_x as i16).min((ws_x as i16 + ws_w as i16 - fw as i16).max(ws_x as i16))) as u16
+    } else {
+        base_x
+    };
+    let y = if let Some(oy) = w.float_oy {
+        ((base_y as i16 + oy).max(ws_y as i16).min((ws_y as i16 + ws_h as i16 - fh as i16).max(ws_y as i16))) as u16
+    } else {
+        base_y
+    };
+    (x, y, fw, fh)
+}
+
+pub fn detect_float_edge(col: u16, row: u16, x: u16, y: u16, w: u16, h: u16) -> Option<FloatEdge> {
+    let border = 1;
+    let on_top = row < y + border && row >= y;
+    let on_bottom = row >= y + h.saturating_sub(border) && row < y + h;
+    let on_left = col < x + border && col >= x;
+    let on_right = col >= x + w.saturating_sub(border) && col < x + w;
+
+    match (on_top, on_bottom, on_left, on_right) {
+        (true, _, true, _) => Some(FloatEdge::NW),
+        (true, _, false, true) => Some(FloatEdge::NE),
+        (_, true, true, _) => Some(FloatEdge::SW),
+        (_, true, false, true) => Some(FloatEdge::SE),
+        (true, _, _, _) => Some(FloatEdge::N),
+        (_, true, _, _) => Some(FloatEdge::S),
+        (_, _, true, _) => Some(FloatEdge::W),
+        (_, _, false, true) => Some(FloatEdge::E),
+        _ => None,
+    }
+}
+
 pub fn split_ratio_from_pointer(
     pointer_pos: u16,
     ws_origin: u16,
@@ -907,5 +964,53 @@ mod tests {
         assert_eq!(ws_y, 2);
         assert_eq!(ws_w, 80);
         assert_eq!(ws_h, 21);
+    }
+
+    #[test]
+    fn test_detect_float_edge_right_border() {
+        let edge = detect_float_edge(79, 10, 50, 5, 30, 10);
+        assert_eq!(edge, Some(FloatEdge::E));
+    }
+
+    #[test]
+    fn test_detect_float_edge_left_border() {
+        let edge = detect_float_edge(50, 10, 50, 5, 30, 10);
+        assert_eq!(edge, Some(FloatEdge::W));
+    }
+
+    #[test]
+    fn test_detect_float_edge_top_border() {
+        let edge = detect_float_edge(60, 5, 50, 5, 30, 10);
+        assert_eq!(edge, Some(FloatEdge::N));
+    }
+
+    #[test]
+    fn test_detect_float_edge_bottom_border() {
+        let edge = detect_float_edge(60, 14, 50, 5, 30, 10);
+        assert_eq!(edge, Some(FloatEdge::S));
+    }
+
+    #[test]
+    fn test_detect_float_edge_corner_se() {
+        let edge = detect_float_edge(79, 14, 50, 5, 30, 10);
+        assert_eq!(edge, Some(FloatEdge::SE));
+    }
+
+    #[test]
+    fn test_detect_float_edge_corner_nw() {
+        let edge = detect_float_edge(50, 5, 50, 5, 30, 10);
+        assert_eq!(edge, Some(FloatEdge::NW));
+    }
+
+    #[test]
+    fn test_detect_float_edge_interior() {
+        let edge = detect_float_edge(60, 10, 50, 5, 30, 10);
+        assert_eq!(edge, None);
+    }
+
+    #[test]
+    fn test_detect_float_edge_outside_rect() {
+        let edge = detect_float_edge(100, 100, 50, 5, 30, 10);
+        assert_eq!(edge, None);
     }
 }

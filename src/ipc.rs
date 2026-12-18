@@ -121,6 +121,10 @@ pub struct WindowSnapshot {
     #[serde(default)]
     pub float_oy: Option<i16>,
     #[serde(default)]
+    pub float_w: Option<u16>,
+    #[serde(default)]
+    pub float_h: Option<u16>,
+    #[serde(default)]
     pub gui_preview: Option<Vec<String>>,
 }
 

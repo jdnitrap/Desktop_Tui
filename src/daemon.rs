@@ -93,6 +93,8 @@ impl Daemon {
                                 w.is_floating = true;
                                 w.float_ox = window.float_ox;
                                 w.float_oy = window.float_oy;
+                                w.float_w = window.float_w;
+                                w.float_h = window.float_h;
                             }
                         }
                     }
@@ -587,13 +589,71 @@ async fn handle_client(
                                         let dy = mouse.row as i16 - wm_guard.last_mouse_row as i16;
                                         if wm_guard.edge_drag_active {
                                             wm_guard.handle_mouse_drag_edge(mouse.column, mouse.row, ws_x, ws_y, ws_w, ws_h);
+                                        } else if let Some(edge) = wm_guard.float_resize_edge {
+                                            let ws_idx = wm_guard.active_workspace;
+                                            if let Some(focused_float_idx) = wm_guard.workspaces[ws_idx].iter().position(|w| w.is_floating && w.focused) {
+                                                if let Some(window) = wm_guard.workspaces[ws_idx].get_mut(focused_float_idx) {
+                                                    let min_w: u16 = 20;
+                                                    let min_h: u16 = 5;
+                                                    let (curr_x, curr_y, curr_w, curr_h) = crate::wm::float_rect_for_window(window, ws_x, ws_y, ws_w, ws_h);
+
+                                                    let (new_w, new_h, new_ox, new_oy) = match edge {
+                                                        crate::wm::FloatEdge::N => {
+                                                            let new_h = (curr_h as i16 - dy).max(min_h as i16) as u16;
+                                                            let oy_delta = (curr_h as i16 - new_h as i16);
+                                                            (curr_w, new_h, window.float_ox, window.float_oy.map(|v| v + oy_delta as i16).or(Some(oy_delta as i16)))
+                                                        }
+                                                        crate::wm::FloatEdge::S => {
+                                                            let new_h = ((curr_h as i16 + dy).max(min_h as i16) as u16).min(ws_h);
+                                                            (curr_w, new_h, window.float_ox, window.float_oy)
+                                                        }
+                                                        crate::wm::FloatEdge::E => {
+                                                            let new_w = ((curr_w as i16 + dx).max(min_w as i16) as u16).min(ws_w);
+                                                            (new_w, curr_h, window.float_ox, window.float_oy)
+                                                        }
+                                                        crate::wm::FloatEdge::W => {
+                                                            let new_w = (curr_w as i16 - dx).max(min_w as i16) as u16;
+                                                            let ox_delta = (curr_w as i16 - new_w as i16);
+                                                            (new_w, curr_h, window.float_ox.map(|v| v + ox_delta as i16).or(Some(ox_delta as i16)), window.float_oy)
+                                                        }
+                                                        crate::wm::FloatEdge::NE => {
+                                                            let new_w = ((curr_w as i16 + dx).max(min_w as i16) as u16).min(ws_w);
+                                                            let new_h = (curr_h as i16 - dy).max(min_h as i16) as u16;
+                                                            let oy_delta = (curr_h as i16 - new_h as i16);
+                                                            (new_w, new_h, window.float_ox, window.float_oy.map(|v| v + oy_delta as i16).or(Some(oy_delta as i16)))
+                                                        }
+                                                        crate::wm::FloatEdge::NW => {
+                                                            let new_w = (curr_w as i16 - dx).max(min_w as i16) as u16;
+                                                            let new_h = (curr_h as i16 - dy).max(min_h as i16) as u16;
+                                                            let ox_delta = (curr_w as i16 - new_w as i16);
+                                                            let oy_delta = (curr_h as i16 - new_h as i16);
+                                                            (new_w, new_h, window.float_ox.map(|v| v + ox_delta as i16).or(Some(ox_delta as i16)), window.float_oy.map(|v| v + oy_delta as i16).or(Some(oy_delta as i16)))
+                                                        }
+                                                        crate::wm::FloatEdge::SE => {
+                                                            let new_w = ((curr_w as i16 + dx).max(min_w as i16) as u16).min(ws_w);
+                                                            let new_h = ((curr_h as i16 + dy).max(min_h as i16) as u16).min(ws_h);
+                                                            (new_w, new_h, window.float_ox, window.float_oy)
+                                                        }
+                                                        crate::wm::FloatEdge::SW => {
+                                                            let new_w = (curr_w as i16 - dx).max(min_w as i16) as u16;
+                                                            let new_h = ((curr_h as i16 + dy).max(min_h as i16) as u16).min(ws_h);
+                                                            let ox_delta = (curr_w as i16 - new_w as i16);
+                                                            (new_w, new_h, window.float_ox.map(|v| v + ox_delta as i16).or(Some(ox_delta as i16)), window.float_oy)
+                                                        }
+                                                    };
+                                                    window.float_w = Some(new_w);
+                                                    window.float_h = Some(new_h);
+                                                    window.float_ox = new_ox;
+                                                    window.float_oy = new_oy;
+                                                }
+                                            }
                                         } else {
                                             let ws_idx = wm_guard.active_workspace;
                                             let focused_float_idx = wm_guard.workspaces[ws_idx].iter().position(|w| w.is_floating && w.focused);
                                             if let Some(idx) = focused_float_idx {
                                                 let (fw_x, fw_y, fw_w, fw_h) = {
                                                     let w = &wm_guard.workspaces[ws_idx][idx];
-                                                    crate::wm::float_overlay_rect_with_offset(ws_x, ws_y, ws_w, ws_h, w.float_ox, w.float_oy)
+                                                    crate::wm::float_rect_for_window(w, ws_x, ws_y, ws_w, ws_h)
                                                 };
                                                 if crate::wm::point_in_rect(mouse.column, mouse.row, fw_x, fw_y, fw_w, fw_h) {
                                                     if let Some(window) = wm_guard.workspaces[ws_idx].get_mut(idx) {
@@ -617,18 +677,41 @@ async fn handle_client(
 
                                     if mouse.kind == "Up" && in_workspace && mouse.button == 0 {
                                         wm_guard.edge_drag_active = false;
+                                        wm_guard.float_resize_edge = None;
                                         drop(wm_guard);
                                         let state = make_daemon_state(&wm, &theme).await;
                                         write_daemon_msg(&mut writer, &DaemonMessage::StateUpdate(state)).await?;
                                         continue;
                                     }
 
+                                    let mut float_resize_activated = false;
                                     if mouse.kind == "Down" && in_workspace && mouse.button == 0 {
                                         if wm_guard.get_edge_drag_hit(mouse.column, mouse.row, ws_x, ws_y, ws_w, ws_h) {
                                             wm_guard.edge_drag_active = true;
                                         }
+
+                                        let ws_idx = wm_guard.active_workspace;
+                                        if let Some(focused_float_idx) = wm_guard.workspaces[ws_idx].iter().position(|w| w.is_floating && w.focused) {
+                                            let (fw_x, fw_y, fw_w, fw_h) = {
+                                                let w = &wm_guard.workspaces[ws_idx][focused_float_idx];
+                                                crate::wm::float_rect_for_window(w, ws_x, ws_y, ws_w, ws_h)
+                                            };
+                                            if let Some(edge) = crate::wm::detect_float_edge(mouse.column, mouse.row, fw_x, fw_y, fw_w, fw_h) {
+                                                wm_guard.float_resize_edge = Some(edge);
+                                                float_resize_activated = true;
+                                            }
+                                        }
+
                                         wm_guard.last_mouse_col = mouse.column;
                                         wm_guard.last_mouse_row = mouse.row;
+                                    }
+
+                                    // If Down activated float_resize, emit StateUpdate and exit
+                                    if float_resize_activated {
+                                        drop(wm_guard);
+                                        let state = make_daemon_state(&wm, &theme).await;
+                                        write_daemon_msg(&mut writer, &DaemonMessage::StateUpdate(state)).await?;
+                                        continue;
                                     }
 
                                     if mouse.kind != "Down" || mouse.button != 0 {
@@ -1160,6 +1243,8 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                             is_gui: w.is_gui,
                             float_ox: w.float_ox,
                             float_oy: w.float_oy,
+                            float_w: w.float_w,
+                            float_h: w.float_h,
                             gui_preview: w.gui_preview.clone(),
                         }
                     } else {
@@ -1175,6 +1260,8 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                             is_gui: w.is_gui,
                             float_ox: w.float_ox,
                             float_oy: w.float_oy,
+                            float_w: w.float_w,
+                            float_h: w.float_h,
                             gui_preview: w.gui_preview.clone(),
                         }
                     }
@@ -1212,6 +1299,8 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                 is_gui: s.is_gui,
                 float_ox: s.float_ox,
                 float_oy: s.float_oy,
+                float_w: s.float_w,
+                float_h: s.float_h,
                 gui_preview: s.gui_preview.clone(),
             }
         } else {
@@ -1227,6 +1316,8 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                 is_gui: s.is_gui,
                 float_ox: s.float_ox,
                 float_oy: s.float_oy,
+                float_w: s.float_w,
+                float_h: s.float_h,
                 gui_preview: s.gui_preview.clone(),
             }
         }
@@ -1374,6 +1465,8 @@ async fn save_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                     is_floating: w.is_floating,
                     float_ox: w.float_ox,
                     float_oy: w.float_oy,
+                    float_w: w.float_w,
+                    float_h: w.float_h,
                 })
                 .collect(),
         })

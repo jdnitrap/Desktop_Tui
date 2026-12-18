@@ -17,6 +17,10 @@ pub struct SavedWindow {
     pub float_ox: Option<i16>,
     #[serde(default)]
     pub float_oy: Option<i16>,
+    #[serde(default)]
+    pub float_w: Option<u16>,
+    #[serde(default)]
+    pub float_h: Option<u16>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -93,6 +97,8 @@ mod tests {
             is_floating: false,
             float_ox: None,
             float_oy: None,
+            float_w: None,
+            float_h: None,
         };
         let json = serde_json::to_string(&window).unwrap();
         let back: SavedWindow = serde_json::from_str(&json).unwrap();
@@ -112,6 +118,8 @@ mod tests {
             is_floating: false,
             float_ox: None,
             float_oy: None,
+            float_w: None,
+            float_h: None,
         };
         let json = serde_json::to_string(&window).unwrap();
         let back: SavedWindow = serde_json::from_str(&json).unwrap();
@@ -140,6 +148,8 @@ mod tests {
             is_floating: true,
             float_ox: None,
             float_oy: None,
+            float_w: None,
+            float_h: None,
         };
         let json = serde_json::to_string(&window).unwrap();
         let back: SavedWindow = serde_json::from_str(&json).unwrap();

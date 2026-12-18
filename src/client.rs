@@ -1996,8 +1996,10 @@ impl Client {
 
             // Draw floating windows on top of tiled windows
             for window in floating_windows {
-                let float_width = (workspace_area.width as f32 * 0.5).max(40.0).min(workspace_area.width as f32) as u16;
-                let float_height = (workspace_area.height as f32 * 0.5).max(10.0).min(workspace_area.height as f32) as u16;
+                let default_width = (workspace_area.width as f32 * 0.5).max(40.0).min(workspace_area.width as f32) as u16;
+                let default_height = (workspace_area.height as f32 * 0.5).max(10.0).min(workspace_area.height as f32) as u16;
+                let float_width = window.float_w.unwrap_or(default_width).min(workspace_area.width);
+                let float_height = window.float_h.unwrap_or(default_height).min(workspace_area.height);
                 let base_x = workspace_area.x + (workspace_area.width.saturating_sub(float_width)) / 2;
                 let base_y = workspace_area.y + (workspace_area.height.saturating_sub(float_height)) / 2;
 
