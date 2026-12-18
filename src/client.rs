@@ -48,6 +48,7 @@ pub struct Client {
     layout_input: String,
     hints_enabled: bool,
     hints_position: String,
+    focus_mode: bool,
     #[cfg(feature = "gpm")]
     gpm: crate::input::GpmMouse,
 }
@@ -241,6 +242,7 @@ impl Client {
             layout_input: String::new(),
             hints_enabled: config.hints,
             hints_position: config.hints_position,
+            focus_mode: false,
             #[cfg(feature = "gpm")]
             gpm,
         })
@@ -350,7 +352,13 @@ impl Client {
     }
 
     fn send_resize(&self, term_cols: u16, term_rows: u16) -> Result<()> {
-        let (cols, rows) = crate::wm::content_size_for_chrome(term_cols, term_rows, self.hints_enabled, &self.hints_position);
+        let (cols, rows) = if self.focus_mode {
+            // In focus mode, ignore hints and dock
+            let content_height = term_rows.saturating_sub(1).max(1); // just status bar
+            (term_cols.max(2), content_height.max(2))
+        } else {
+            crate::wm::content_size_for_chrome(term_cols, term_rows, self.hints_enabled, &self.hints_position)
+        };
         let msg = ClientMessage::Resize { cols, rows };
         let mut json = serde_json::to_string(&msg)?;
         json.push('\n');
@@ -845,6 +853,15 @@ impl Client {
                     ..crate::config::Config::load().unwrap_or_default()
                 };
                 let _ = config.save();
+                // Send resize to daemon so PTYs match new chrome
+                if let Ok((cols, rows)) = crossterm::terminal::size() {
+                    let _ = self.send_resize(cols, rows);
+                }
+                self.prefix_active = false;
+                self.mode = AppMode::Normal;
+            }
+            KeyCode::Char('z') => {
+                self.focus_mode = !self.focus_mode;
                 // Send resize to daemon so PTYs match new chrome
                 if let Ok((cols, rows)) = crossterm::terminal::size() {
                     let _ = self.send_resize(cols, rows);
@@ -1807,23 +1824,29 @@ impl Client {
         ui::draw_status_bar(f, status_bar_area, status_mode, theme, state.broadcast, &session_name);
 
         // Determine hints and workspace positioning
-        let hints_height = if self.hints_enabled { 1 } else { 0 };
-        let min_height_needed = 2 + hints_height; // status + dock + hints (optional)
-        
+        let hints_height = if self.hints_enabled && !self.focus_mode { 1 } else { 0 };
+        let dock_height = if self.focus_mode { 0 } else { 1 };
+        let min_height_needed = 1 + dock_height + hints_height; // status + dock (optional) + hints (optional)
+
         if size.height < min_height_needed + 1 {
             // Not enough room for workspace
             return;
         }
 
-        let (workspace_y, workspace_height, _) = crate::wm::workspace_chrome(
-            size.width,
-            size.height,
-            self.hints_enabled,
-            &self.hints_position,
-        );
+        let (workspace_y, workspace_height, _) = if self.focus_mode {
+            // In focus mode, skip dock and hints
+            (1, size.height.saturating_sub(1).max(1), 1)
+        } else {
+            crate::wm::workspace_chrome(
+                size.width,
+                size.height,
+                self.hints_enabled,
+                &self.hints_position,
+            )
+        };
 
-        // Draw hints if enabled
-        if self.hints_enabled {
+        // Draw hints if enabled (not in focus mode)
+        if self.hints_enabled && !self.focus_mode {
             if self.hints_position == "top" {
                 let hints_area = Rect {
                     x: 0,
@@ -1852,6 +1875,16 @@ impl Client {
             let n = tiled_windows.len();
             if n == 0 {
                 // No tiled windows, draw nothing
+            } else if self.focus_mode {
+                // In focus mode, draw only the focused tiled window
+                let window = tiled_windows
+                    .iter()
+                    .find(|w| w.focused)
+                    .or_else(|| tiled_windows.first())
+                    .copied();
+                if let Some(w) = window {
+                    self.draw_pane_snapshot(f, workspace_area, w, theme);
+                }
             } else if layout == "hsplit" && n >= 2 {
                 // Horizontal split layout
                 if n == 2 {
@@ -2085,42 +2118,45 @@ impl Client {
             self.draw_pane_snapshot(f, scratch_area, scratch, theme);
         }
 
-        let dock_area = Rect {
-            x: 0,
-            y: workspace_y + workspace_height,
-            width: size.width,
-            height: 1,
-        };
-
-        let workspace_attention: [bool; 4] = [
-            state.workspaces.get(0).map(|ws| ws.windows.iter().any(|w| w.attention)).unwrap_or(false),
-            state.workspaces.get(1).map(|ws| ws.windows.iter().any(|w| w.attention)).unwrap_or(false),
-            state.workspaces.get(2).map(|ws| ws.windows.iter().any(|w| w.attention)).unwrap_or(false),
-            state.workspaces.get(3).map(|ws| ws.windows.iter().any(|w| w.attention)).unwrap_or(false),
-        ];
-
-        ui::draw_dock(
-            f,
-            dock_area,
-            state.active_workspace,
-            state
-                .workspaces
-                .get(state.active_workspace)
-                .map(|w| w.windows.len())
-                .unwrap_or(0),
-            &workspace_attention,
-            theme,
-        );
-
-        // Draw hints at bottom if enabled and position is "bottom"
-        if self.hints_enabled && self.hints_position == "bottom" && size.height > dock_area.y + 1 {
-            let hints_area = Rect {
+        // Draw dock only if not in focus mode
+        if !self.focus_mode {
+            let dock_area = Rect {
                 x: 0,
-                y: dock_area.y + 1,
+                y: workspace_y + workspace_height,
                 width: size.width,
                 height: 1,
             };
-            ui::draw_hints(f, hints_area, status_mode, theme, true);
+
+            let workspace_attention: [bool; 4] = [
+                state.workspaces.get(0).map(|ws| ws.windows.iter().any(|w| w.attention)).unwrap_or(false),
+                state.workspaces.get(1).map(|ws| ws.windows.iter().any(|w| w.attention)).unwrap_or(false),
+                state.workspaces.get(2).map(|ws| ws.windows.iter().any(|w| w.attention)).unwrap_or(false),
+                state.workspaces.get(3).map(|ws| ws.windows.iter().any(|w| w.attention)).unwrap_or(false),
+            ];
+
+            ui::draw_dock(
+                f,
+                dock_area,
+                state.active_workspace,
+                state
+                    .workspaces
+                    .get(state.active_workspace)
+                    .map(|w| w.windows.len())
+                    .unwrap_or(0),
+                &workspace_attention,
+                theme,
+            );
+
+            // Draw hints at bottom if enabled and position is "bottom"
+            if self.hints_enabled && self.hints_position == "bottom" && size.height > dock_area.y + 1 {
+                let hints_area = Rect {
+                    x: 0,
+                    y: dock_area.y + 1,
+                    width: size.width,
+                    height: 1,
+                };
+                ui::draw_hints(f, hints_area, status_mode, theme, true);
+            }
         }
 
         if self.prefix_active {

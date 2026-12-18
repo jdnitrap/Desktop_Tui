@@ -1110,7 +1110,7 @@ pub fn get_hints_for_mode(mode: AppMode) -> &'static str {
         AppMode::Normal => "Ctrl+Space = menu | Ctrl+N = new | Ctrl+C = quit | prefix = p",
         AppMode::Launcher => "type to search | ↑↓ = select | Enter = launch | Esc = close",
         AppMode::ConfirmExit => "Enter = exit | Esc = cancel",
-        AppMode::Prefix => "c = shell | x = kill | 1-4 = workspace | space/ = menu | [ = copy | f = float | L = layout | h = hints | < > resize split",
+        AppMode::Prefix => "c = shell | x = kill | 1-4 = workspace | space/ = menu | [ = copy | f = float | L = layout | z = focus | h = hints | < > resize split",
         AppMode::Switcher => "type to search | ↑↓ = select | Enter = switch | Esc = close",
         AppMode::SystemInfo => "Esc = close",
         AppMode::Tray => "Esc = close",

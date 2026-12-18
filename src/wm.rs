@@ -1167,4 +1167,27 @@ mod tests {
         let edge = detect_float_edge(100, 100, 50, 5, 30, 10);
         assert_eq!(edge, None);
     }
+
+    #[test]
+    fn test_focus_mode_chrome_calculation() {
+        // In focus mode: status bar only (1 row)
+        // Terminal 80x24: workspace height = 24 - 1 = 23
+        let term_rows: u16 = 24;
+        let focus_workspace_height = term_rows.saturating_sub(1).max(1);
+        assert_eq!(focus_workspace_height, 23);
+
+        // Compare to normal mode with no hints: status (1) + dock (1) = 2 rows overhead
+        let (_, ws_h_normal, _) = workspace_chrome(80, 24, false, "bottom");
+        assert_eq!(ws_h_normal, 22);
+        assert!(focus_workspace_height > ws_h_normal, "Focus mode should provide more height");
+
+        // With hints: status (1) + dock (1) + hints (1) = 3 rows overhead
+        let (_, ws_h_hints, _) = workspace_chrome(80, 24, true, "bottom");
+        assert_eq!(ws_h_hints, 21);
+        assert!(focus_workspace_height > ws_h_hints, "Focus mode should provide more height than normal with hints");
+
+        // Edge case: very small terminal
+        let focus_height_small: u16 = 3u16.saturating_sub(1).max(1);
+        assert_eq!(focus_height_small, 2);
+    }
 }

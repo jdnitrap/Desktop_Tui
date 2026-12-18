@@ -302,6 +302,17 @@ When you press `Ctrl+Space` or `/`, a cheatsheet overlay appears showing:
 - System actions (`t` theme, `r` reload, etc.)
 - And more — just press `?` to see it again
 
+## Focus Mode
+
+**Focus mode** (`Ctrl+Space z`) hides the dock and hints, expanding the focused window to fill the available screen space. The status bar remains visible for system information and mode indicators.
+
+- **Maximize content:** Hides workspace indicators (dock) and keybinding hints
+- **Full pane view:** Only the focused window is displayed; other tiles are off-screen
+- **Scratch support:** If scratch is focused, it fills the workspace in focus mode
+- **Toggle anytime:** Press `Ctrl+Space z` again to return to tiled view with dock and hints
+
+Focus mode differs from **Monocle layout** (`Ctrl+Space m`): Monocle is a tiling arrangement where multiple windows exist but only one displays; in focus mode, the UI chrome is hidden and the focused window uses the freed screen space.
+
 ## Keymap Reference
 
 | **Action** | **Normal Mode** | **Prefix Mode** (`Ctrl+Space`) | **Notes** |
@@ -319,7 +330,9 @@ When you press `Ctrl+Space` or `/`, a cheatsheet overlay appears showing:
 | **Layout Modes** | | | |
 | Toggle vertical split | | `v` | Current tile splits vertically |
 | Toggle horizontal split | | `h` | Current tile splits horizontally |
-| Monocle/Master layout | | `m` | Focus mode (one tile full, others hidden) |
+| Monocle/Master layout | | `m` | One tile full, others hidden in layout |
+| **Display Modes** | | | |
+| Toggle focus mode | | `z` | Hide dock/hints, expand focused window |
 | **Session & Daemon** | | | |
 | Detach (keep daemon running) | `Ctrl+D` | `d` | Daemon continues; reattach with `desktop-tui attach` |
 | Quit (with confirmation) | `Ctrl+C` | — | Shuts down daemon and all apps |
