@@ -5,7 +5,7 @@ External helpers (plugins) can be launched as subprocesses via `desktop-tui plug
 ## Launching a Plugin
 
 ```bash
-desktop-tui plugin-run [--timeout SECS] [--] <command> [args...]
+desktop-tui plugin-run [--timeout SECS] [--no-hello] [--] <command> [args...]
 ```
 
 The plugin subprocess receives these environment variables:
@@ -14,6 +14,25 @@ The plugin subprocess receives these environment variables:
 - `DTUI_SOCKET` — Path to the daemon socket (Unix domain socket)
 - `DTUI_SESSION` — Current session name (or empty string)
 - `DTUI_PLUGIN_ABI` — API version string (`"plugin-abi-v0"`)
+- `DTUI_PLUGIN_HELLO_FIFO` — (Optional, if `--no-hello` not set) Path to a FIFO for the PluginHello handshake
+
+## PluginHello Handshake
+
+By default, `plugin-run` establishes a handshake with the plugin to verify ABI compatibility before the plugin performs work:
+
+1. Host creates a FIFO and passes its path via `DTUI_PLUGIN_HELLO_FIFO`.
+2. Plugin **must** write a JSON message as its first action (before other output/commands):
+   ```json
+   {"PluginHello":{"abi":"plugin-abi-v0","name":"<helper-name>"}}
+   ```
+3. Host reads the FIFO with a 2-second timeout. If valid, continues. If timeout, invalid JSON, or wrong ABI, the host exits with code **71** and kills the plugin.
+4. Host cleans up the FIFO regardless of outcome.
+
+To skip the handshake (e.g., for legacy helpers), use `--no-hello`:
+
+```bash
+desktop-tui plugin-run --no-hello -- <command> [args...]
+```
 
 ## Plugin Capabilities
 

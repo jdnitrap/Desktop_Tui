@@ -16,6 +16,11 @@ if ! "$BIN" ps &>/dev/null; then
   exit 1
 fi
 
+# Send PluginHello if FIFO is provided
+if [ -n "${DTUI_PLUGIN_HELLO_FIFO:-}" ]; then
+  echo '{"PluginHello":{"abi":"plugin-abi-v0","name":"workspace"}}' > "$DTUI_PLUGIN_HELLO_FIFO"
+fi
+
 # Raw ClientMessage JSON via msg (Notify fallback if not JSON)
 "$BIN" msg "{\"SwitchWorkspace\":${WS}}"
 

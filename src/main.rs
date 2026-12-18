@@ -17,6 +17,7 @@ mod terminal;
 mod alacritty_vt;
 mod input;
 mod vt_graphics;
+mod plugin_hello;
 
 #[cfg(feature = "web")]
 mod web;
@@ -890,21 +891,28 @@ async fn web_inject_command(args: Vec<String>) -> Result<()> {
 
 async fn plugin_run_command(args: Vec<String>) -> Result<()> {
     if args.len() < 2 {
-        eprintln!("usage: desktop-tui plugin-run [--timeout SECS] [--] <command> [args...]");
+        eprintln!("usage: desktop-tui plugin-run [--timeout SECS] [--no-hello] [--] <command> [args...]");
         std::process::exit(2);
     }
 
     let mut timeout_secs: Option<u64> = None;
+    let mut no_hello = false;
     let mut cmd_start = 2;
 
     // Parse optional --timeout
     if args.len() > 2 && args[2] == "--timeout" {
         if args.len() < 4 {
-            eprintln!("usage: desktop-tui plugin-run [--timeout SECS] [--] <command> [args...]");
+            eprintln!("usage: desktop-tui plugin-run [--timeout SECS] [--no-hello] [--] <command> [args...]");
             std::process::exit(2);
         }
         timeout_secs = Some(args[3].parse()?);
         cmd_start = 4;
+    }
+
+    // Parse optional --no-hello
+    if cmd_start < args.len() && args[cmd_start] == "--no-hello" {
+        no_hello = true;
+        cmd_start += 1;
     }
 
     // Skip optional --
@@ -913,7 +921,7 @@ async fn plugin_run_command(args: Vec<String>) -> Result<()> {
     }
 
     if cmd_start >= args.len() {
-        eprintln!("usage: desktop-tui plugin-run [--timeout SECS] [--] <command> [args...]");
+        eprintln!("usage: desktop-tui plugin-run [--timeout SECS] [--no-hello] [--] <command> [args...]");
         std::process::exit(2);
     }
 
@@ -929,13 +937,48 @@ async fn plugin_run_command(args: Vec<String>) -> Result<()> {
     let socket_str = socket_path.to_string_lossy().to_string();
     let session_name = env::var("DTUI_SESSION").unwrap_or_else(|_| "default".to_string());
 
-    let mut child = std::process::Command::new(&args[cmd_start])
-        .args(&args[cmd_start + 1..])
+    // Create FIFO for hello handshake (unless --no-hello)
+    let fifo_path = if !no_hello {
+        match plugin_hello::create_hello_fifo() {
+            Ok(path) => Some(path),
+            Err(e) => {
+                eprintln!("error: failed to create hello FIFO: {}", e);
+                std::process::exit(71);
+            }
+        }
+    } else {
+        None
+    };
+
+    let mut cmd = std::process::Command::new(&args[cmd_start]);
+    cmd.args(&args[cmd_start + 1..])
         .env("DTUI_BIN", exe.to_string_lossy().to_string())
         .env("DTUI_SOCKET", socket_str)
         .env("DTUI_SESSION", session_name)
-        .env("DTUI_PLUGIN_ABI", "plugin-abi-v0")
-        .spawn()?;
+        .env("DTUI_PLUGIN_ABI", "plugin-abi-v0");
+
+    if let Some(ref path) = fifo_path {
+        cmd.env("DTUI_PLUGIN_HELLO_FIFO", path.to_string_lossy().to_string());
+    }
+
+    let mut child = cmd.spawn()?;
+
+    // Wait for hello handshake if enabled
+    if let Some(ref path) = fifo_path {
+        match plugin_hello::read_plugin_hello(path, 2) {
+            Ok(_) => {
+                // Hello successful, continue
+            }
+            Err(_) => {
+                // Hello failed
+                let _ = child.kill();
+                let _ = child.wait();
+                plugin_hello::cleanup_fifo(path);
+                std::process::exit(71); // Hello failure exit code
+            }
+        }
+        plugin_hello::cleanup_fifo(path);
+    }
 
     // Wait for child with optional timeout
     let exit_status = if let Some(timeout) = timeout_secs {
