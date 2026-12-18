@@ -2,6 +2,7 @@ use crate::ipc::{ClientMessage, DaemonMessage, DaemonState, PsEntry, WindowSnaps
 use crate::session::{load_session, save_session, SavedSession, SavedWindow, SavedWorkspace};
 use crate::theme::ThemeMode;
 use crate::wm::WindowManager;
+use crate::pty::PtyPane;
 use anyhow::Result;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -111,6 +112,45 @@ impl Daemon {
         wm.stack_weights = session.stack_weights.clone();
         wm.layout = wm.active_layout();
 
+        // Restore scratch pane if saved
+        if let Some(scratch_window) = session.scratch {
+            let cmd = if scratch_window.command.is_empty() {
+                std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string())
+            } else {
+                scratch_window.command.clone()
+            };
+            let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
+            let args = vec!["-c".to_string(), cmd.clone()];
+            let cwd_path = scratch_window.cwd.as_ref().map(std::path::Path::new);
+            let cwd = cwd_path.filter(|p| p.is_dir());
+            if let Ok(pty_pane) = PtyPane::new_with_command_in(&shell, &args, cwd).await {
+                let (cols, rows) = wm.last_size;
+                let mut pty = pty_pane;
+                let _ = pty.resize(cols, rows);
+
+                let id = uuid::Uuid::new_v4().to_string();
+                wm.scratch = Some(crate::wm::ManagedWindow {
+                    id,
+                    title: scratch_window.title,
+                    title_locked: scratch_window.title_locked,
+                    command: cmd,
+                    pty_pane: pty,
+                    focused: false,
+                    attention: false,
+                    is_floating: scratch_window.is_floating,
+                    graphics_seen: false,
+                    is_gui: false,
+                    gui_pid: None,
+                    float_ox: scratch_window.float_ox,
+                    float_oy: scratch_window.float_oy,
+                    float_w: scratch_window.float_w,
+                    float_h: scratch_window.float_h,
+                    gui_preview: None,
+                });
+                had_saved_windows = true;
+            }
+        }
+
         // Clear saved session after successful restore to avoid duplicates on next start
         if had_saved_windows {
             let empty_session = SavedSession {
@@ -121,6 +161,7 @@ impl Daemon {
                 workspace_layouts: vec!["single".to_string(); 4],
                 split_ratio: session.split_ratio,
                 stack_weights: session.stack_weights.clone(),
+                scratch: None,
             };
             let _ = save_session(&empty_session);
         }
@@ -1493,6 +1534,20 @@ async fn save_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
         }.to_string()
     }).collect();
 
+    let scratch = wm.scratch.as_ref().map(|s| SavedWindow {
+        title: s.title.clone(),
+        command: s.command.clone(),
+        cwd: s.pty_pane.current_cwd(),
+        title_locked: s.title_locked,
+        is_floating: s.is_floating,
+        float_ox: s.float_ox,
+        float_oy: s.float_oy,
+        float_w: s.float_w,
+        float_h: s.float_h,
+        is_gui: s.is_gui,
+        gui_pid: s.gui_pid,
+    });
+
     let session = SavedSession {
         workspaces,
         active_workspace: wm.active_workspace,
@@ -1507,6 +1562,7 @@ async fn save_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
         workspace_layouts,
         split_ratio: wm.split_ratio,
         stack_weights: wm.stack_weights.clone(),
+        scratch,
     };
 
     save_session(&session)?;

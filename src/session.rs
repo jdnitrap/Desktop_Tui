@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 use crate::daemon;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedWindow {
     pub title: String,
     pub command: String,
@@ -45,6 +45,8 @@ pub struct SavedSession {
     pub split_ratio: u8,
     #[serde(default)]
     pub stack_weights: Vec<u8>,
+    #[serde(default)]
+    pub scratch: Option<SavedWindow>,
 }
 
 fn default_layout() -> String {
@@ -83,6 +85,7 @@ pub fn load_session() -> Result<SavedSession> {
             workspace_layouts: vec!["single".to_string(); 4],
             split_ratio: 5,
             stack_weights: Vec::new(),
+            scratch: None,
         });
     }
     let json = fs::read_to_string(path)?;
@@ -177,5 +180,55 @@ mod tests {
         let back: SavedWindow = serde_json::from_str(json).unwrap();
         assert_eq!(back.title, "bash");
         assert_eq!(back.is_floating, false); // defaults to false
+    }
+
+    #[test]
+    fn saved_session_without_scratch_deserializes() {
+        // Verify that old sessions without scratch field deserialize correctly
+        let json = r#"{
+            "workspaces": [{"windows": []}],
+            "active_workspace": 0,
+            "theme": "night",
+            "layout": "single",
+            "workspace_layouts": ["single"],
+            "split_ratio": 5,
+            "stack_weights": []
+        }"#;
+        let session: SavedSession = serde_json::from_str(json).unwrap();
+        assert_eq!(session.theme, "night");
+        assert_eq!(session.scratch, None); // defaults to None
+    }
+
+    #[test]
+    fn saved_session_with_scratch_round_trip() {
+        let scratch_window = SavedWindow {
+            title: "scratch".into(),
+            command: "/bin/bash".into(),
+            cwd: Some("/home".into()),
+            title_locked: false,
+            is_floating: false,
+            float_ox: None,
+            float_oy: None,
+            float_w: None,
+            float_h: None,
+            is_gui: false,
+            gui_pid: None,
+        };
+        let session = SavedSession {
+            workspaces: vec![SavedWorkspace { windows: vec![] }; 4],
+            active_workspace: 0,
+            theme: "night".to_string(),
+            layout: "single".to_string(),
+            workspace_layouts: vec!["single".to_string(); 4],
+            split_ratio: 5,
+            stack_weights: Vec::new(),
+            scratch: Some(scratch_window.clone()),
+        };
+        let json = serde_json::to_string(&session).unwrap();
+        let back: SavedSession = serde_json::from_str(&json).unwrap();
+        assert!(back.scratch.is_some());
+        let scratch = back.scratch.unwrap();
+        assert_eq!(scratch.title, "scratch");
+        assert_eq!(scratch.cwd.as_deref(), Some("/home"));
     }
 }
