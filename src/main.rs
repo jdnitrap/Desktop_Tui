@@ -139,6 +139,9 @@ async fn main() -> Result<()> {
         Some("scan-graphics") => {
             scan_graphics_command().await?;
         }
+        Some("blit-test") => {
+            blit_test_command().await?;
+        }
         Some("state") => {
             state_command().await?;
         }
@@ -833,6 +836,15 @@ async fn scan_graphics_command() -> Result<()> {
 
     Ok(())
 }
+async fn blit_test_command() -> Result<()> {
+    // Generate a minimal Kitty graphics sequence and output it to stdout
+    let seq = crate::vt_graphics::kitty_place_rgb();
+    use std::io::Write;
+    std::io::stdout().write_all(&seq)?;
+    std::io::stdout().flush()?;
+    Ok(())
+}
+
 
 #[cfg(feature = "web")]
 async fn web_command(args: Vec<String>) -> Result<()> {

@@ -70,7 +70,7 @@ pub fn scan_graphics(bytes: &[u8]) -> Vec<GraphicsKind> {
 }
 
 #[cfg(test)]
-mod tests {
+mod kitty_graphics_tests {
     use super::*;
 
     #[test]
@@ -130,6 +130,64 @@ mod tests {
 
         let result = scan_graphics(&doubled);
         assert_eq!(result, vec![GraphicsKind::Kitty]);
+    }
+
+    #[test]
+    fn test_kitty_place_rgb_has_base64_payload() {
+        let seq = kitty_place_rgb();
+        let seq_str = String::from_utf8_lossy(&seq);
+        
+        // Should have ESC _ G at start
+        assert!(seq_str.contains("_G"), "Should start with ESC _ G");
+        
+        // Should have parameters
+        assert!(seq_str.contains("a=T"), "Should have a=T");
+        assert!(seq_str.contains("f=24"), "Should have f=24");
+        
+        // Should have semicolon separator
+        assert!(seq_str.contains(";"), "Should have semicolon before payload");
+        
+        // Extract payload (between ; and ESC \)
+        if let Some(semi_pos) = seq_str.find(';') {
+            let after_semi = &seq_str[semi_pos + 1..];
+            // Find the ESC character (octal 033 = hex 1b)
+            let payload_end = after_semi.find('\u{001b}').unwrap_or(after_semi.len());
+            let payload = &after_semi[..payload_end];
+            
+            // Payload should be base64 (alphanumeric, +, /, =)
+            assert!(!payload.is_empty(), "Payload should not be empty");
+            for ch in payload.chars() {
+                assert!(ch.is_ascii_alphanumeric() || ch == '+' || ch == '/' || ch == '=',
+                    "Payload should be valid base64, got '{}'", ch);
+            }
+        }
+    }
+
+    #[test]
+    fn test_kitty_place_rgb_payload_decodes_to_12_bytes() {
+        use base64::Engine;
+        
+        let seq = kitty_place_rgb();
+        let seq_str = String::from_utf8_lossy(&seq);
+        
+        // Extract payload (between ; and ESC \)
+        if let Some(semi_pos) = seq_str.find(';') {
+            let after_semi = &seq_str[semi_pos + 1..];
+            let payload_end = after_semi.find('\u{001b}').unwrap_or(after_semi.len());
+            let payload = &after_semi[..payload_end];
+            
+            // Decode and check size
+            let engine = base64::engine::general_purpose::STANDARD;
+            if let Ok(decoded) = engine.decode(payload) {
+                assert_eq!(decoded.len(), 12, "Decoded payload should be 12 bytes (2×2 RGB)");
+                // Check that it's red (FF 00 00 repeated)
+                assert_eq!(decoded[0], 0xFF, "First byte of first pixel should be red");
+                assert_eq!(decoded[1], 0x00, "Second byte of first pixel should be 0");
+                assert_eq!(decoded[2], 0x00, "Third byte of first pixel should be 0");
+            } else {
+                panic!("Payload should be valid base64");
+            }
+        }
     }
 }
 
@@ -259,4 +317,49 @@ mod preview_tests {
         let result = preview_graphics(plain);
         assert!(result.is_none());
     }
+}
+
+/// Generate a minimal Kitty graphics APC sequence for a 2×2 red square.
+/// Returns the escape sequence as a Vec<u8> for transmission to a Kitty-compatible terminal.
+/// The RGB payload is base64-encoded as required by the Kitty graphics protocol.
+pub fn kitty_place_rgb() -> Vec<u8> {
+    // Build a minimal Kitty graphics command:
+    // Format: ESC _ G <params>;<base64_data> ESC \
+    // We'll use:
+    //   a=T    — transmit and place (not query)
+    //   f=24   — direct RGB format (24-bit RGB)
+    //   s=2    — width in pixels (2)
+    //   v=2    — height in pixels (2)
+    //   q=2    — quiet (no response)
+    //   <data> — base64-encoded RGB bytes for 2×2 image (12 bytes: 2×2 pixels × 3 bytes per pixel)
+
+    // 2×2 red square: each pixel is RGB(255, 0, 0)
+    // Bytes: FF 00 00 FF 00 00 FF 00 00 FF 00 00 (12 bytes total)
+    let rgb_data = vec![
+        0xFF, 0x00, 0x00, // pixel (0,0) red
+        0xFF, 0x00, 0x00, // pixel (1,0) red
+        0xFF, 0x00, 0x00, // pixel (0,1) red
+        0xFF, 0x00, 0x00, // pixel (1,1) red
+    ];
+
+    // Base64-encode the RGB data
+    use base64::Engine;
+    let engine = base64::engine::general_purpose::STANDARD;
+    let encoded_data = engine.encode(&rgb_data);
+
+    // Build the APC sequence
+    let mut seq = Vec::new();
+    seq.push(0x1b);         // ESC
+    seq.push(b'_');         // _
+    seq.push(b'G');         // G (Kitty graphics)
+
+    // Append parameters and encoded data
+    seq.extend_from_slice(b"a=T,f=24,s=2,v=2,q=2;");
+    seq.extend_from_slice(encoded_data.as_bytes());
+
+    // Append terminator
+    seq.push(0x1b);         // ESC
+    seq.push(b'\\');        // \
+
+    seq
 }
