@@ -68,6 +68,8 @@ pub struct Config {
     pub web_token: Option<String>,
     #[serde(default)]
     pub rebuild_privileged: bool,
+    #[serde(default = "default_wallpaper")]
+    pub wallpaper: String,
 }
 
 fn default_hints() -> bool {
@@ -76,6 +78,10 @@ fn default_hints() -> bool {
 
 fn default_hints_position() -> String {
     "bottom".to_string()
+}
+
+fn default_wallpaper() -> String {
+    "none".to_string()
 }
 
 impl Default for Config {
@@ -90,6 +96,7 @@ impl Default for Config {
             default_layout: None,
             web_token: None,
             rebuild_privileged: false,
+            wallpaper: "none".to_string(),
         }
     }
 }

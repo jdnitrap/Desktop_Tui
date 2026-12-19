@@ -1261,3 +1261,21 @@ pub fn draw_hints(f: &mut Frame, area: Rect, mode: AppMode, theme: ThemeMode, hi
 
     f.render_widget(hint_para, area);
 }
+
+pub fn draw_wallpaper(f: &mut Frame, area: Rect, wallpaper_mode: &str, theme: ThemeMode) {
+    if wallpaper_mode == "none" {
+        return;
+    }
+
+    let fill_char = if wallpaper_mode == "dim" { "·" } else { "◇" };
+    let fill_style = if wallpaper_mode == "dim" {
+        Theme::style_panel(theme)
+    } else {
+        Theme::style_accent(theme)
+    };
+
+    let fill_line = Line::raw(fill_char.repeat(area.width as usize)).style(fill_style);
+    let lines = vec![fill_line; area.height as usize];
+    let para = Paragraph::new(lines).style(fill_style);
+    f.render_widget(para, area);
+}

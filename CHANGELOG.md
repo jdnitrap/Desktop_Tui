@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Config `wallpaper` = none|dim|ember — workspace background fill (candy toehold)
+
 - `drm-probe` — read-only DRM/KMS availability spike (`docs/DRM.md`); embed still deferred
 
 - Opt-in `rebuild_privileged` + SystemInfo **P** with y/n then `pkexec true` (default off)

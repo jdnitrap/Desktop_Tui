@@ -2165,6 +2165,10 @@ impl Client {
             height: workspace_height,
         };
 
+        // Draw wallpaper background
+        let config = crate::config::Config::load().unwrap_or_default();
+        ui::draw_wallpaper(f, workspace_area, &config.wallpaper, theme);
+
         if let Some(workspace) = state.workspaces.get(state.active_workspace) {
             let layout = state.layout.as_str();
 
