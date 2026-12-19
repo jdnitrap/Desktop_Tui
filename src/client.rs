@@ -281,6 +281,18 @@ impl Client {
     async fn event_loop<B: Backend>(&mut self, terminal: &mut Terminal<B>) -> Result<()> {
         let mut ticks_since_sync: u8 = 0;
         loop {
+            // Close switcher if all windows are gone
+            if self.mode == AppMode::Switcher {
+                let state = self.state.lock().unwrap();
+                let has_windows = state.workspaces.iter().any(|ws| !ws.windows.is_empty());
+                drop(state);
+                if !has_windows {
+                    self.mode = AppMode::Normal;
+                    self.switcher_filter.clear();
+                    self.switcher_selected = 0;
+                }
+            }
+
             terminal.draw(|f| self.draw(f))?;
 
             // Load scrollback once the GetScrollback reply arrives (do not clear pending early).
@@ -1291,6 +1303,35 @@ impl Client {
             KeyCode::Backspace => {
                 self.switcher_filter.pop();
                 self.switcher_selected = 0;
+            }
+            KeyCode::Char('x') | KeyCode::Char('d') => {
+                if self.switcher_selected < filtered_indices.len() {
+                    let entry_idx = filtered_indices[self.switcher_selected];
+                    if let Some((workspace_idx, window_idx)) = entries.get(entry_idx) {
+                        // Focus the window first
+                        let focus_msg = ClientMessage::FocusWindow {
+                            workspace_idx: *workspace_idx,
+                            window_idx: *window_idx,
+                        };
+                        let mut json = serde_json::to_string(&focus_msg)?;
+                        json.push('\n');
+                        self.tx.send(json.into_bytes())?;
+
+                        // Then send Ctrl+W to close it
+                        let close_msg = ClientMessage::Key(SerializedKeyEvent {
+                            key_code: "w".to_string(),
+                            modifiers: crossterm::event::KeyModifiers::CONTROL.bits(),
+                            kind: "Press".to_string(),
+                        });
+                        let mut json = serde_json::to_string(&close_msg)?;
+                        json.push('\n');
+                        self.tx.send(json.into_bytes())?;
+
+                        // Clear filter to refresh the list
+                        self.switcher_filter.clear();
+                        self.switcher_selected = 0;
+                    }
+                }
             }
             KeyCode::Char(c) if !key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::ALT) => {
                 self.switcher_filter.push(c);

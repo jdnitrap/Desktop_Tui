@@ -5,6 +5,7 @@
 ### Added
 
 **Session & UX**
+- Overview switcher polish — accent `>` selection, empty filter state, `x`/`d` kill from Alt+Tab
 - Scratch session persist — `Ctrl+Space s` toggle floating scratch pane now restores across daemon restart
 - Session discovery — `desktop-tui ls` / `list-sessions` command to view named sessions before attach
 - Focus mode — `Ctrl+Space z` hides dock and hints, maximizes focused pane for distraction-free editing
@@ -15,8 +16,7 @@
 - Optional Bearer token auth and `?token=` query parameter support; web-inject credential passing
 
 **Plugin System**
-- PluginHello FIFO detection with `--no-hello` flag to skip handshake
-- Plugin runner validates protocol handshake and message exchange
+- PluginHello FIFO handshake on `plugin-run` (ABI check; `--no-hello` to skip)
 
 **GUI & Floating Windows**
 - grim screenshot preview for GUI app windows

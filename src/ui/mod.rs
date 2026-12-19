@@ -893,50 +893,61 @@ pub fn draw_switcher(f: &mut Frame, area: Rect, entries: &[SwitcherEntry], filte
         lines.push(Line::raw(""));
     }
 
-    // Build list items from filtered entries
-    for (filtered_idx, &entry_idx) in filtered_indices.iter().enumerate() {
-        if entry_idx >= entries.len() {
-            continue;
+    // Build list items from filtered entries or show empty state
+    if filtered_indices.is_empty() {
+        let empty_msg = if !filter.is_empty() {
+            "No windows match".to_string()
+        } else {
+            "(no windows)".to_string()
+        };
+        lines.push(Line::raw("").style(Theme::style_text(theme)));
+        lines.push(Line::raw(empty_msg).style(Theme::style_button_inactive(theme)));
+    } else {
+        for (filtered_idx, &entry_idx) in filtered_indices.iter().enumerate() {
+            if entry_idx >= entries.len() {
+                continue;
+            }
+
+            let entry = &entries[entry_idx];
+            let focus_mark = if entry.focused {
+                "●"
+            } else if entry.attention {
+                "!"
+            } else {
+                "○"
+            };
+
+            let ws_label = format!("ws{}", entry.workspace_idx + 1);
+
+            // Truncate title to fit
+            let max_title_len = (inner.width as usize).saturating_sub(ws_label.len() + 10);
+            let title = if entry.title.len() > max_title_len {
+                format!("{}…", entry.title.chars().take(max_title_len.saturating_sub(1)).collect::<String>())
+            } else {
+                entry.title.clone()
+            };
+
+            let select_mark = if filtered_idx == selected_filtered_idx { ">" } else { " " };
+            let row_text = format!("{} {}  {}  {}", select_mark, ws_label, focus_mark, title);
+
+            let style = if filtered_idx == selected_filtered_idx {
+                Theme::style_button_active(theme)
+            } else {
+                Theme::style_button_inactive(theme)
+            };
+
+            lines.push(Line::raw(row_text).style(style));
         }
-        
-        let entry = &entries[entry_idx];
-        let focus_mark = if entry.focused {
-            "●"
-        } else if entry.attention {
-            "!"
-        } else {
-            "○"
-        };
-
-        let ws_label = format!("ws{}", entry.workspace_idx + 1);
-        
-        // Truncate title to fit
-        let max_title_len = (inner.width as usize).saturating_sub(ws_label.len() + 8);
-        let title = if entry.title.len() > max_title_len {
-            format!("{}…", entry.title.chars().take(max_title_len.saturating_sub(1)).collect::<String>())
-        } else {
-            entry.title.clone()
-        };
-
-        let row_text = format!("  {}  {}  {}", ws_label, focus_mark, title);
-        
-        let style = if filtered_idx == selected_filtered_idx {
-            Theme::style_button_active(theme)
-        } else {
-            Theme::style_button_inactive(theme)
-        };
-        
-        lines.push(Line::raw(row_text).style(style));
     }
 
     // Add footer with help text
     lines.push(Line::raw(""));
-    lines.push(Line::raw("Tab/↓ next · Shift+Tab/↑ prev · Enter focus · Esc · type to filter").style(Theme::style_accent(theme)));
+    lines.push(Line::raw("Tab/↓ next · Shift+Tab/↑ prev · Enter focus · x/d kill · type to filter").style(Theme::style_accent(theme)));
 
     let paragraph = Paragraph::new(lines)
         .style(Theme::style_text(theme))
         .alignment(Alignment::Left);
-    
+
     f.render_widget(paragraph, inner);
 }
 
@@ -1111,7 +1122,7 @@ pub fn get_hints_for_mode(mode: AppMode) -> &'static str {
         AppMode::Launcher => "type to search | ↑↓ = select | Enter = launch | Esc = close",
         AppMode::ConfirmExit => "Enter = exit | Esc = cancel",
         AppMode::Prefix => "c = shell | x = kill | 1-4 = workspace | space/ = menu | [ = copy | f = float | L = layout | z = focus | h = hints | < > resize split",
-        AppMode::Switcher => "type to search | ↑↓ = select | Enter = switch | Esc = close",
+        AppMode::Switcher => "type to search | ↑↓ = select | Enter = switch | x/d = kill | Esc = close",
         AppMode::SystemInfo => "Esc = close",
         AppMode::Tray => "Esc = close",
         AppMode::ClipboardHistory => "↑↓ = select | Enter = paste | Esc = close",
