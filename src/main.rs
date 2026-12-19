@@ -142,6 +142,9 @@ async fn main() -> Result<()> {
         Some("blit-test") => {
             blit_test_command().await?;
         }
+        Some("drm-probe") => {
+            drm_probe_command()?;
+        }
         Some("state") => {
             state_command().await?;
         }
@@ -1121,6 +1124,66 @@ async fn plugin_load_command(args: Vec<String>) -> Result<()> {
 
         println!("{}", result);
     }
+
+    Ok(())
+}
+
+fn drm_probe_command() -> Result<()> {
+    use std::path::Path;
+
+    let mut findings = vec![];
+
+    // Check /dev/dri/card* devices
+    let card_exists = if let Ok(entries) = std::fs::read_dir("/dev/dri") {
+        entries
+            .filter_map(|e| e.ok())
+            .any(|entry| entry.file_name().to_string_lossy().starts_with("card"))
+    } else {
+        false
+    };
+    findings.push(format!("drm_card_devices: {}", card_exists));
+
+    // Check /dev/dri/renderD* devices
+    let render_exists = if let Ok(entries) = std::fs::read_dir("/dev/dri") {
+        entries
+            .filter_map(|e| e.ok())
+            .any(|entry| entry.file_name().to_string_lossy().starts_with("renderD"))
+    } else {
+        false
+    };
+    findings.push(format!("drm_render_devices: {}", render_exists));
+
+    // Check if any DRM device is accessible
+    let drm_accessible = card_exists
+        || render_exists
+        || (Path::new("/dev/dri/card0").exists()
+            && std::fs::OpenOptions::new()
+                .read(true)
+                .open("/dev/dri/card0")
+                .is_ok());
+    findings.push(format!("drm_accessible: {}", drm_accessible));
+
+    // Check WAYLAND_DISPLAY env var (indicates nested/existing backend)
+    let wayland_set = std::env::var("WAYLAND_DISPLAY").is_ok();
+    findings.push(format!("wayland_display_set: {}", wayland_set));
+
+    // Check DISPLAY for X11
+    let display_set = std::env::var("DISPLAY").is_ok();
+    findings.push(format!("display_set: {}", display_set));
+
+    // Print findings
+    for finding in findings {
+        println!("{}", finding);
+    }
+
+    println!(
+        "drm_status: {}",
+        if drm_accessible {
+            "available"
+        } else {
+            "unavailable"
+        }
+    );
 
     Ok(())
 }
