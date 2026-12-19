@@ -10,6 +10,7 @@ pub enum AppMode {
     ConfirmExit,
     Prefix,
     Switcher,
+    Runner,
     SystemInfo,
     Tray,
     ClipboardHistory,
@@ -45,6 +46,12 @@ pub struct SwitcherEntry {
     pub title: String,
     pub focused: bool,
     pub attention: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct RunnerAction {
+    pub name: String,
+    pub description: String,
 }
 
 
@@ -127,6 +134,7 @@ pub fn draw_status_bar(f: &mut Frame, area: Rect, mode: AppMode, theme: ThemeMod
         AppMode::Prefix => " | PREFIX",
         AppMode::Launcher => " | LAUNCH",
         AppMode::Switcher => " | OVERVIEW",
+        AppMode::Runner => " | RUNNER",
         AppMode::SystemInfo => " | INFO (c=copy rebuild)",
         AppMode::Tray => " | TRAY",
         AppMode::ClipboardHistory => " | CLIP",
@@ -951,6 +959,96 @@ pub fn draw_switcher(f: &mut Frame, area: Rect, entries: &[SwitcherEntry], filte
     f.render_widget(paragraph, inner);
 }
 
+pub fn draw_runner(
+    f: &mut Frame,
+    area: Rect,
+    actions: &[RunnerAction],
+    filtered_indices: &[usize],
+    selected_idx: usize,
+    filter: &str,
+    theme: ThemeMode,
+) {
+    let list_width = 64_u16.min(area.width.saturating_sub(4));
+    let max_height = actions.len().min(12) as u16;
+    let list_height = (max_height + 4).min(area.height.saturating_sub(2));
+
+    let list_x = (area.width.saturating_sub(list_width)) / 2;
+    let list_y = (area.height.saturating_sub(list_height)) / 2;
+
+    let list_area = Rect {
+        x: list_x,
+        y: list_y,
+        width: list_width,
+        height: list_height,
+    };
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" Runner ")
+        .border_style(Theme::style_accent(theme))
+        .style(Theme::style_panel(theme));
+
+    f.render_widget(Clear, list_area);
+    f.render_widget(block.clone(), list_area);
+
+    let inner = block.inner(list_area);
+
+    let mut lines = Vec::new();
+
+    // Add filter display if active
+    if !filter.is_empty() {
+        let filter_line = format!("Filter: {}", filter);
+        lines.push(Line::raw(filter_line).style(Theme::style_accent(theme)));
+        lines.push(Line::raw(""));
+    }
+
+    // Build list items
+    if filtered_indices.is_empty() {
+        lines.push(Line::raw("").style(Theme::style_text(theme)));
+        lines.push(Line::raw("No actions match").style(Theme::style_button_inactive(theme)));
+    } else {
+        for (displayed_idx, &entry_idx) in filtered_indices.iter().enumerate() {
+            if entry_idx >= actions.len() {
+                continue;
+            }
+
+            let action = &actions[entry_idx];
+            let select_mark = if displayed_idx == selected_idx { ">" } else { " " };
+            let row_text = format!("{} {}", select_mark, action.name);
+
+            let style = if displayed_idx == selected_idx {
+                Theme::style_button_active(theme)
+            } else {
+                Theme::style_button_inactive(theme)
+            };
+
+            lines.push(Line::raw(row_text).style(style));
+        }
+    }
+
+    // Show description of selected action
+    if !filtered_indices.is_empty() && selected_idx < filtered_indices.len() {
+        let entry_idx = filtered_indices[selected_idx];
+        if entry_idx < actions.len() {
+            let action = &actions[entry_idx];
+            if !action.description.is_empty() {
+                lines.push(Line::raw(""));
+                lines.push(Line::raw(action.description.clone()).style(Theme::style_accent(theme)));
+            }
+        }
+    }
+
+    // Add footer with help text
+    lines.push(Line::raw(""));
+    lines.push(Line::raw("↑↓ = select | Enter = run | type to filter | Esc = close").style(Theme::style_accent(theme)));
+
+    let paragraph = Paragraph::new(lines)
+        .style(Theme::style_text(theme))
+        .alignment(Alignment::Left);
+
+    f.render_widget(paragraph, inner);
+}
+
 pub fn draw_dock(
     f: &mut Frame,
     area: Rect,
@@ -1121,8 +1219,9 @@ pub fn get_hints_for_mode(mode: AppMode) -> &'static str {
         AppMode::Normal => "Ctrl+Space = menu | Ctrl+N = new | Ctrl+C = quit | prefix = p",
         AppMode::Launcher => "type to search | ↑↓ = select | Enter = launch | Esc = close",
         AppMode::ConfirmExit => "Enter = exit | Esc = cancel",
-        AppMode::Prefix => "c = shell | x = kill | 1-4 = workspace | space/ = menu | [ = copy | f = float | L = layout | z = focus | h = hints | < > resize split",
+        AppMode::Prefix => "c = shell | x = kill | r = reload | ; = runner | 1-4 = workspace | space/ = menu | [ = copy | f = float | L = layout | z = focus | h = hints | < > resize split",
         AppMode::Switcher => "type to search | ↑↓ = select | Enter = switch | x/d = kill | Esc = close",
+        AppMode::Runner => "type to search | ↑↓ = select | Enter = run | Esc = close",
         AppMode::SystemInfo => "Esc = close",
         AppMode::Tray => "Esc = close",
         AppMode::ClipboardHistory => "↑↓ = select | Enter = paste | Esc = close",

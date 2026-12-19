@@ -355,6 +355,7 @@ Focus mode differs from **Monocle layout** (`Ctrl+Space m`): Monocle is a tiling
 | **System & Config** | | | |
 | Theme toggle (Night/Print) | `Ctrl+T` | `t` | Persist to `~/.config/desktop-tui/config.toml` |
 | Reload config | | `r` | Hot-reload apps, rules, theme from TOML |
+| Runner | | `;` | Calc, NixOS generations, copy rebuild command |
 | Toggle broadcast mode | | `b` | Send typed input to all windows on workspace |
 | Scratch pane | | `s` | Floating overlay window (over tiling) |
 | **Status & Notifications** | | | |

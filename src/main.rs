@@ -18,6 +18,7 @@ mod alacritty_vt;
 mod input;
 mod vt_graphics;
 mod plugin_hello;
+mod runner;
 
 #[cfg(feature = "web")]
 mod web;

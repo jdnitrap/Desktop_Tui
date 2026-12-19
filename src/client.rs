@@ -31,6 +31,9 @@ pub struct Client {
     prefix_active: bool,
     switcher_selected: usize,
     switcher_filter: String,
+    runner_actions: Vec<crate::ui::RunnerAction>,
+    runner_selected: usize,
+    runner_filter: String,
     clipboard_history: Arc<Mutex<Vec<String>>>,
     clipboard_selected: usize,
     notification: Arc<Mutex<Option<crate::ui::Notification>>>,
@@ -226,6 +229,22 @@ impl Client {
             prefix_active: false,
             switcher_selected: 0,
             switcher_filter: String::new(),
+            runner_actions: vec![
+                crate::ui::RunnerAction {
+                    name: "calc".to_string(),
+                    description: "Evaluate arithmetic expression".to_string(),
+                },
+                crate::ui::RunnerAction {
+                    name: "generations".to_string(),
+                    description: "List recent NixOS generations".to_string(),
+                },
+                crate::ui::RunnerAction {
+                    name: "rebuild".to_string(),
+                    description: "Copy rebuild command to clipboard".to_string(),
+                },
+            ],
+            runner_selected: 0,
+            runner_filter: String::new(),
             clipboard_history,
             clipboard_selected: 0,
             notification,
@@ -395,6 +414,7 @@ impl Client {
             AppMode::ConfirmExit => self.handle_exit_key(key).await?,
             AppMode::Prefix => self.handle_prefix_key(key).await?,
             AppMode::Switcher => self.handle_switcher_key(key).await?,
+            AppMode::Runner => self.handle_runner_key(key).await?,
             AppMode::SystemInfo => {
                 use crossterm::event::KeyCode;
                 match key.code {
@@ -855,6 +875,12 @@ impl Client {
             KeyCode::Char('L') => {
                 self.layout_input.clear();
                 self.mode = AppMode::LayoutSelection;
+                self.prefix_active = false;
+            }
+            KeyCode::Char(';') => {
+                self.runner_filter.clear();
+                self.runner_selected = 0;
+                self.mode = AppMode::Runner;
                 self.prefix_active = false;
             }
             KeyCode::Char('h') => {
@@ -1340,6 +1366,141 @@ impl Client {
             _ => {}
         }
 
+        Ok(())
+    }
+
+    async fn handle_runner_key(&mut self, key: crossterm::event::KeyEvent) -> Result<()> {
+        use crossterm::event::KeyCode;
+
+        // Calculate filtered indices
+        let filter_lower = self.runner_filter.to_lowercase();
+        let filtered_indices: Vec<usize> = self
+            .runner_actions
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, action)| {
+                let action_lower = action.name.to_lowercase();
+                if filter_lower.is_empty()
+                    || filter_lower.starts_with(&action_lower)
+                    || action_lower.starts_with(&filter_lower) {
+                    Some(idx)
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        match key.code {
+            KeyCode::Tab | KeyCode::Down => {
+                if !filtered_indices.is_empty() {
+                    if self.runner_selected >= filtered_indices.len() {
+                        self.runner_selected = 0;
+                    } else {
+                        self.runner_selected = (self.runner_selected + 1) % filtered_indices.len();
+                    }
+                }
+            }
+            KeyCode::BackTab | KeyCode::Up => {
+                if !filtered_indices.is_empty() {
+                    if self.runner_selected >= filtered_indices.len() {
+                        self.runner_selected = filtered_indices.len() - 1;
+                    } else {
+                        self.runner_selected = if self.runner_selected == 0 {
+                            filtered_indices.len() - 1
+                        } else {
+                            self.runner_selected - 1
+                        };
+                    }
+                }
+            }
+            KeyCode::Enter => {
+                if self.runner_selected < filtered_indices.len() {
+                    let action_idx = filtered_indices[self.runner_selected];
+                    if action_idx < self.runner_actions.len() {
+                        let action_name = self.runner_actions[action_idx].name.clone();
+                        let filter = self.runner_filter.clone();
+                        self.execute_runner_action(&action_name, &filter).await?;
+                    }
+                }
+                self.mode = AppMode::Normal;
+                self.runner_filter.clear();
+                self.runner_selected = 0;
+            }
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.mode = AppMode::Normal;
+                self.runner_filter.clear();
+                self.runner_selected = 0;
+            }
+            KeyCode::Backspace => {
+                self.runner_filter.pop();
+                self.runner_selected = 0;
+            }
+            KeyCode::Char(c) if !key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::ALT) => {
+                self.runner_filter.push(c);
+                self.runner_selected = 0;
+            }
+            _ => {}
+        }
+
+        Ok(())
+    }
+
+    async fn execute_runner_action(&mut self, action: &str, param: &str) -> Result<()> {
+        match action {
+            "calc" => {
+                // Strip leading "calc" from param and trim
+                let expr = if param.to_lowercase().starts_with("calc") {
+                    param[4..].trim()
+                } else {
+                    param.trim()
+                };
+
+                if expr.is_empty() {
+                    if let Ok(mut n) = self.notification.lock() {
+                        *n = Some(crate::ui::Notification::new("Usage: calc <expr>".to_string()));
+                    }
+                } else {
+                    match crate::runner::evaluate_expr(expr) {
+                        Ok(result) => {
+                            let result_str = if result.fract() == 0.0 {
+                                format!("{}", result as i64)
+                            } else {
+                                format!("{}", result)
+                            };
+                            if let Ok(mut n) = self.notification.lock() {
+                                *n = Some(crate::ui::Notification::new(format!("= {}", result_str)));
+                            }
+                        }
+                        Err(e) => {
+                            if let Ok(mut n) = self.notification.lock() {
+                                *n = Some(crate::ui::Notification::new(format!("Error: {}", e)));
+                            }
+                        }
+                    }
+                }
+            }
+            "generations" => {
+                let gens = crate::sys::list_nixos_generations(5);
+                let gen_text = if gens.is_empty() {
+                    "No generations found".to_string()
+                } else {
+                    gens.iter().map(|g| g.to_string()).collect::<Vec<_>>().join(" | ")
+                };
+                if let Ok(mut n) = self.notification.lock() {
+                    *n = Some(crate::ui::Notification::new(format!("Generations: {}", gen_text)));
+                }
+            }
+            "rebuild" => {
+                let rebuild_cmd = crate::sys::get_rebuild_command();
+                let osc52_seq = crate::sys::generate_osc52_copy_sequence(&rebuild_cmd);
+                let _ = std::io::stdout().write_all(osc52_seq.as_bytes());
+                let _ = std::io::stdout().flush();
+                if let Ok(mut n) = self.notification.lock() {
+                    *n = Some(crate::ui::Notification::new(format!("Copied: {}", rebuild_cmd)));
+                }
+            }
+            _ => {}
+        }
         Ok(())
     }
 
@@ -2254,6 +2415,27 @@ impl Client {
                     .collect();
 
                 ui::draw_switcher(f, size, &all_entries, &filtered_indices, self.switcher_selected, &self.switcher_filter, theme);
+            }
+            AppMode::Runner => {
+                // Calculate filtered indices
+                let filter_lower = self.runner_filter.to_lowercase();
+                let filtered_indices: Vec<usize> = self
+                    .runner_actions
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, action)| {
+                        let action_lower = action.name.to_lowercase();
+                        if filter_lower.is_empty()
+                            || filter_lower.starts_with(&action_lower)
+                            || action_lower.starts_with(&filter_lower) {
+                            Some(idx)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+
+                ui::draw_runner(f, size, &self.runner_actions, &filtered_indices, self.runner_selected, &self.runner_filter, theme);
             }
             AppMode::SystemInfo => {
                 ui::draw_system_info(f, size, theme);

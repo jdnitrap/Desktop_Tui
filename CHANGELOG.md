@@ -9,6 +9,7 @@
 - Scratch session persist — `Ctrl+Space s` toggle floating scratch pane now restores across daemon restart
 - Session discovery — `desktop-tui ls` / `list-sessions` command to view named sessions before attach
 - Focus mode — `Ctrl+Space z` hides dock and hints, maximizes focused pane for distraction-free editing
+- Runner — `Ctrl+Space ;` actions: calc, NixOS generations, copy rebuild command
 
 **Web API & Auth**
 - `/api/grid` endpoint with optional `?window_id=` parameter for window-specific grid snapshots
