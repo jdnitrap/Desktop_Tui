@@ -63,3 +63,38 @@ The plugin process's exit code is returned to the caller. Optional `--timeout SE
 ## Example
 
 See `examples/dtui-plugin-host-demo.sh` for a minimal plugin that demonstrates the interface.
+
+---
+
+# Dynamic Plugin Loading (plugin-abi-v0 cdylib)
+
+Plugins can also be loaded as shared libraries (`.so` files) at runtime.
+
+## C API
+
+Exported symbol (Rust `extern "C"`):
+
+```c
+const char *dtui_plugin_hello(void)
+```
+
+**Returns:** a pointer to a static UTF-8 string in the format:
+```
+plugin-abi-v0:<name>
+```
+
+Example: `plugin-abi-v0:hello`
+
+## Loading
+
+CLI: `desktop-tui plugin-load <path.so>`
+
+- Loads the `.so` file using `libloading`
+- Calls `dtui_plugin_hello()`
+- Verifies returned string starts with `plugin-abi-v0:`
+- Prints the entire returned string
+- Exits 0 on success, non-zero on failure (missing symbol, bad path, invalid ABI)
+
+## Example
+
+Build a cdylib that exports this symbol. See `examples/dtui_plugin_hello/`.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `plugin-load` — dlopen cdylib `dtui_plugin_hello` (plugin-abi-v0)
+
 ## [0.2.0] - 2026-12-19
 
 **UX polish & NixOS surface** — SystemInfo generations panel, rebuild command copy, improved docs, layout depth & scratch session, overview/runner modes.

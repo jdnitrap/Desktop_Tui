@@ -148,6 +148,9 @@ async fn main() -> Result<()> {
         Some("plugin-run") => {
             plugin_run_command(args).await?
         }
+        Some("plugin-load") => {
+            plugin_load_command(args).await?
+        }
         #[cfg(feature = "web")]
         Some("web-inject") => {
             web_inject_command(args).await?
@@ -1074,4 +1077,50 @@ async fn plugin_run_command(args: Vec<String>) -> Result<()> {
     } else {
         std::process::exit(1);
     }
+}
+
+async fn plugin_load_command(args: Vec<String>) -> Result<()> {
+    if args.len() < 3 {
+        eprintln!("usage: desktop-tui plugin-load <path.so>");
+        std::process::exit(2);
+    }
+
+    let so_path = &args[2];
+
+    unsafe {
+        let lib = match libloading::Library::new(so_path) {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("error: failed to load {}: {}", so_path, e);
+                std::process::exit(1);
+            }
+        };
+
+        let hello_fn: libloading::Symbol<extern "C" fn() -> *const std::os::raw::c_char> = match lib.get(b"dtui_plugin_hello") {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("error: symbol dtui_plugin_hello not found: {}", e);
+                std::process::exit(1);
+            }
+        };
+
+        let result_ptr = hello_fn();
+        if result_ptr.is_null() {
+            eprintln!("error: dtui_plugin_hello returned null");
+            std::process::exit(1);
+        }
+
+        let result = std::ffi::CStr::from_ptr(result_ptr)
+            .to_string_lossy()
+            .to_string();
+
+        if !result.starts_with("plugin-abi-v0:") {
+            eprintln!("error: invalid ABI prefix in returned string: {}", result);
+            std::process::exit(1);
+        }
+
+        println!("{}", result);
+    }
+
+    Ok(())
 }
