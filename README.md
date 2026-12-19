@@ -106,6 +106,18 @@ nix develop -c cargo build
 nix develop -c cargo run
 ```
 
+
+### On NixOS
+
+```bash
+nix develop
+cargo run
+```
+
+**SystemInfo panel** (`Ctrl+Space` then click status bar or mouse): view recent NixOS generations (↑↓ to select), copy rebuild command via OSC52 (`c` or `Enter`). The panel displays the command only — it does **not** run privileged `nixos-rebuild switch`. To rebuild, copy the command and run it manually in a terminal with appropriate privileges.
+
+**Daemon mode** (auto-restart with systemd): edit `programs.desktop-tui.daemon.enable = true` in your NixOS config to auto-start the daemon; then `nix develop -c cargo run` or `desktop-tui attach` to connect.
+
 ### With Rust Installed
 
 ```bash
