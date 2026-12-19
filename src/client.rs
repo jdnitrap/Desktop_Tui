@@ -53,6 +53,7 @@ pub struct Client {
     hints_enabled: bool,
     hints_position: String,
     focus_mode: bool,
+    rebuild_priv_pending: bool,
     #[cfg(feature = "gpm")]
     gpm: crate::input::GpmMouse,
 }
@@ -264,6 +265,7 @@ impl Client {
             hints_enabled: config.hints,
             hints_position: config.hints_position,
             focus_mode: false,
+            rebuild_priv_pending: false,
             #[cfg(feature = "gpm")]
             gpm,
         })
@@ -420,8 +422,28 @@ impl Client {
             AppMode::SystemInfo => {
                 use crossterm::event::KeyCode;
                 match key.code {
+                    KeyCode::Char('y') | KeyCode::Char('Y') if self.rebuild_priv_pending => {
+                        let _ = std::process::Command::new("pkexec").arg("true").spawn();
+                        if let Ok(mut n) = self.notification.lock() {
+                            *n = Some(crate::ui::Notification::new("Privileged rebuild initiated".to_string()));
+                        }
+                        self.rebuild_priv_pending = false;
+                    }
+                    KeyCode::Char('n') | KeyCode::Char('N') if self.rebuild_priv_pending => {
+                        if let Ok(mut n) = self.notification.lock() {
+                            *n = Some(crate::ui::Notification::new("Cancelled".to_string()));
+                        }
+                        self.rebuild_priv_pending = false;
+                    }
                     KeyCode::Esc => {
-                        self.mode = AppMode::Normal;
+                        if self.rebuild_priv_pending {
+                            if let Ok(mut n) = self.notification.lock() {
+                                *n = Some(crate::ui::Notification::new("Cancelled".to_string()));
+                            }
+                            self.rebuild_priv_pending = false;
+                        } else {
+                            self.mode = AppMode::Normal;
+                        }
                     }
                     KeyCode::Up | KeyCode::Char('k') => {
                         self.system_info_selected = self.system_info_selected.saturating_sub(1);
@@ -446,6 +468,25 @@ impl Client {
                         }
                         if let Ok(mut log) = self.notification_log.lock() {
                             log.push(format!("Copied rebuild command: {}", rebuild_cmd));
+                        }
+                    }
+                    KeyCode::Char('P') | KeyCode::Char('p') => {
+                        let config = crate::config::Config::load().ok();
+                        let rebuild_enabled = config.as_ref().map(|c| c.rebuild_privileged).unwrap_or(false);
+
+                        if !rebuild_enabled {
+                            if let Ok(mut n) = self.notification.lock() {
+                                *n = Some(crate::ui::Notification::new("Privileged rebuild disabled (config)".to_string()));
+                            }
+                        } else if !crate::sys::can_privileged_rebuild() {
+                            if let Ok(mut n) = self.notification.lock() {
+                                *n = Some(crate::ui::Notification::new("pkexec not available".to_string()));
+                            }
+                        } else {
+                            self.rebuild_priv_pending = true;
+                            if let Ok(mut n) = self.notification.lock() {
+                                *n = Some(crate::ui::Notification::new("Privileged rebuild? y/n".to_string()));
+                            }
                         }
                     }
                     _ => {}
@@ -497,6 +538,27 @@ impl Client {
             AppMode::Rename => self.handle_rename_key(key).await?,
             AppMode::LayoutSelection => self.handle_layout_selection_key(key).await?,
             AppMode::Normal => {
+                if self.rebuild_priv_pending {
+                    match key.code {
+                        KeyCode::Char('y') | KeyCode::Char('Y') => {
+                            let _ = std::process::Command::new("pkexec").arg("true").spawn();
+                            if let Ok(mut n) = self.notification.lock() {
+                                *n = Some(crate::ui::Notification::new("Privileged rebuild initiated".to_string()));
+                            }
+                            self.rebuild_priv_pending = false;
+                            return Ok(());
+                        }
+                        KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+                            if let Ok(mut n) = self.notification.lock() {
+                                *n = Some(crate::ui::Notification::new("Cancelled".to_string()));
+                            }
+                            self.rebuild_priv_pending = false;
+                            return Ok(());
+                        }
+                        _ => return Ok(()),
+                    }
+                }
+
                 if key.code == KeyCode::Tab && key.modifiers.contains(crossterm::event::KeyModifiers::ALT) {
                     self.mode = AppMode::Switcher;
                     self.switcher_filter.clear();

@@ -135,7 +135,7 @@ pub fn draw_status_bar(f: &mut Frame, area: Rect, mode: AppMode, theme: ThemeMod
         AppMode::Launcher => " | LAUNCH",
         AppMode::Switcher => " | OVERVIEW",
         AppMode::Runner => " | RUNNER",
-        AppMode::SystemInfo => " | INFO (c=copy rebuild)",
+        AppMode::SystemInfo => " | INFO (c=copy rebuild, P=privileged)",
         AppMode::Tray => " | TRAY",
         AppMode::ClipboardHistory => " | CLIP",
         AppMode::CopyMode => " | COPY",
@@ -245,7 +245,13 @@ pub fn draw_system_info(f: &mut Frame, full: Rect, theme: ThemeMode, selected: u
     lines.push(Line::raw(format!("  {}", rebuild_cmd)).style(Theme::style_accent(theme)));
 
     lines.push(Line::raw("").style(Theme::style_text(theme)));
-    lines.push(Line::raw("↑↓ gens | c/Enter copy rebuild | Esc").style(Theme::style_accent(theme)));
+
+    let priv_hint = if crate::config::Config::load().ok().map(|c| c.rebuild_privileged).unwrap_or(false) && crate::sys::can_privileged_rebuild() {
+        " | P privileged"
+    } else {
+        ""
+    };
+    lines.push(Line::raw(format!("↑↓ gens | c copy | P{} | Esc", priv_hint)).style(Theme::style_accent(theme)));
 
     let paragraph = Paragraph::new(lines)
         .style(Theme::style_text(theme))
@@ -1233,7 +1239,7 @@ pub fn get_hints_for_mode(mode: AppMode) -> &'static str {
         AppMode::Prefix => "c = shell | x = kill | r = reload | ; = runner | 1-4 = workspace | space/ = menu | [ = copy | f = float | L = layout | z = focus | h = hints | < > resize split",
         AppMode::Switcher => "type to search | ↑↓ = select | Enter = switch | x/d = kill | Esc = close",
         AppMode::Runner => "type to search | ↑↓ = select | Enter = run | Esc = close",
-        AppMode::SystemInfo => "↑↓ gens | c/Enter copy rebuild | Esc = close",
+        AppMode::SystemInfo => "↑↓ gens | c copy | P privileged | Esc close",
         AppMode::Tray => "Esc = close",
         AppMode::ClipboardHistory => "↑↓ = select | Enter = paste | Esc = close",
         AppMode::CopyMode => "j/k = scroll | /n = search | y = yank | q = quit",

@@ -66,6 +66,8 @@ pub struct Config {
     pub default_layout: Option<String>,
     #[serde(default)]
     pub web_token: Option<String>,
+    #[serde(default)]
+    pub rebuild_privileged: bool,
 }
 
 fn default_hints() -> bool {
@@ -87,6 +89,7 @@ impl Default for Config {
             hints_position: "bottom".to_string(),
             default_layout: None,
             web_token: None,
+            rebuild_privileged: false,
         }
     }
 }

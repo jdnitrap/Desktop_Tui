@@ -395,6 +395,26 @@ pub fn get_rebuild_command() -> String {
     "nixos-rebuild switch --ask".to_string()
 }
 
+/// Check if privileged rebuild is available (pkexec or polkit agent detected).
+pub fn can_privileged_rebuild() -> bool {
+    let path_env = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".to_string());
+
+    for path_dir in path_env.split(':') {
+        if Path::new(path_dir).join("pkexec").exists() {
+            return true;
+        }
+    }
+
+    // Check common polkit agent paths
+    for common_path in &["/usr/lib/polkit-1", "/usr/libexec/polkit-1"] {
+        if Path::new(common_path).exists() {
+            return true;
+        }
+    }
+
+    false
+}
+
 /// Generate an OSC 52 escape sequence to copy text to clipboard.
 /// Format: OSC 52 ; c ; base64(text) BEL
 /// OSC = \x1b]

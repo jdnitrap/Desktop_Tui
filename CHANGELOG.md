@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Opt-in `rebuild_privileged` + SystemInfo **P** with y/n then `pkexec true` (default off)
+
 - `plugin-load` — dlopen cdylib `dtui_plugin_hello` (plugin-abi-v0)
 
 ## [0.2.0] - 2026-12-19
