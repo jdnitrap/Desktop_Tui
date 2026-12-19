@@ -36,6 +36,7 @@ pub struct Client {
     runner_filter: String,
     clipboard_history: Arc<Mutex<Vec<String>>>,
     clipboard_selected: usize,
+    system_info_selected: usize,
     notification: Arc<Mutex<Option<crate::ui::Notification>>>,
     notification_log: Arc<Mutex<Vec<String>>>,
     /// `None` until a `Scrollback` IPC reply arrives; then `Some(lines)`.
@@ -248,6 +249,7 @@ impl Client {
             clipboard_history,
             clipboard_selected: 0,
             notification,
+            system_info_selected: 0,
             notification_log,
             scrollback,
             copy_lines: Vec::new(),
@@ -421,7 +423,14 @@ impl Client {
                     KeyCode::Esc => {
                         self.mode = AppMode::Normal;
                     }
-                    KeyCode::Char('c') => {
+                    KeyCode::Up | KeyCode::Char('k') => {
+                        self.system_info_selected = self.system_info_selected.saturating_sub(1);
+                    }
+                    KeyCode::Down | KeyCode::Char('j') => {
+                        let gens = crate::sys::list_nixos_generations(10);
+                        self.system_info_selected = (self.system_info_selected + 1).min(gens.len().saturating_sub(1));
+                    }
+                    KeyCode::Char('c') | KeyCode::Enter => {
                         // Copy rebuild command to clipboard via OSC 52
                         let rebuild_cmd = crate::sys::get_rebuild_command();
                         let osc52_seq = crate::sys::generate_osc52_copy_sequence(&rebuild_cmd);
@@ -1672,11 +1681,13 @@ impl Client {
                 }
             } else {
                 if self.mode == AppMode::Normal || self.mode == AppMode::Prefix {
+                    self.system_info_selected = 0;
                     self.mode = AppMode::SystemInfo;
                 } else if self.mode == AppMode::SystemInfo {
                     self.mode = AppMode::Normal;
                 } else if self.mode == AppMode::Tray {
                     self.mode = AppMode::SystemInfo;
+                    self.system_info_selected = 0;
                 }
             }
             return Ok(());
@@ -2463,7 +2474,7 @@ impl Client {
                 ui::draw_runner(f, size, &self.runner_actions, &filtered_indices, self.runner_selected, &self.runner_filter, theme);
             }
             AppMode::SystemInfo => {
-                ui::draw_system_info(f, size, theme);
+                ui::draw_system_info(f, size, theme, self.system_info_selected);
             }
             AppMode::Tray => {
                 ui::draw_tray(f, size, theme);

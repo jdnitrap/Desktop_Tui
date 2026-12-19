@@ -178,7 +178,7 @@ pub fn system_info_panel_rect(full: Rect) -> Rect {
     Rect { x, y, width, height }
 }
 
-pub fn draw_system_info(f: &mut Frame, full: Rect, theme: ThemeMode) {
+pub fn draw_system_info(f: &mut Frame, full: Rect, theme: ThemeMode, selected: usize) {
     let area = system_info_panel_rect(full);
 
     let block = Block::default()
@@ -210,12 +210,17 @@ pub fn draw_system_info(f: &mut Frame, full: Rect, theme: ThemeMode) {
         Line::raw("Generations:").style(Theme::style_text(theme)),
     ];
 
-    let generations = crate::sys::list_nixos_generations(5);
+    let generations = crate::sys::list_nixos_generations(10);
     if generations.is_empty() {
         lines.push(Line::raw("  (none)").style(Theme::style_text(theme)));
     } else {
-        for gen in generations {
-            lines.push(Line::raw(format!("  {}", gen)).style(Theme::style_text(theme)));
+        for (idx, gen) in generations.iter().enumerate() {
+            let style = if idx == selected {
+                Theme::style_button_active(theme)
+            } else {
+                Theme::style_button_inactive(theme)
+            };
+            lines.push(Line::raw(format!("  {}", gen)).style(style));
         }
     }
 
@@ -240,7 +245,7 @@ pub fn draw_system_info(f: &mut Frame, full: Rect, theme: ThemeMode) {
     lines.push(Line::raw(format!("  {}", rebuild_cmd)).style(Theme::style_accent(theme)));
 
     lines.push(Line::raw("").style(Theme::style_text(theme)));
-    lines.push(Line::raw("Esc / click outside to close | c = copy cmd").style(Theme::style_accent(theme)));
+    lines.push(Line::raw("↑↓ gens | c/Enter copy rebuild | Esc").style(Theme::style_accent(theme)));
 
     let paragraph = Paragraph::new(lines)
         .style(Theme::style_text(theme))
@@ -1228,7 +1233,7 @@ pub fn get_hints_for_mode(mode: AppMode) -> &'static str {
         AppMode::Prefix => "c = shell | x = kill | r = reload | ; = runner | 1-4 = workspace | space/ = menu | [ = copy | f = float | L = layout | z = focus | h = hints | < > resize split",
         AppMode::Switcher => "type to search | ↑↓ = select | Enter = switch | x/d = kill | Esc = close",
         AppMode::Runner => "type to search | ↑↓ = select | Enter = run | Esc = close",
-        AppMode::SystemInfo => "Esc = close",
+        AppMode::SystemInfo => "↑↓ gens | c/Enter copy rebuild | Esc = close",
         AppMode::Tray => "Esc = close",
         AppMode::ClipboardHistory => "↑↓ = select | Enter = paste | Esc = close",
         AppMode::CopyMode => "j/k = scroll | /n = search | y = yank | q = quit",

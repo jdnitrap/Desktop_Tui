@@ -12,6 +12,7 @@
 - Runner — `Ctrl+Space ;` actions: calc, NixOS generations, copy rebuild command
 - Layout `[[panes]]` — declarative pane spawn on `layout apply` (cap 6)
 - Copy mode polish — `Y` to yank entire line; search query now displays match count in footer
+- SystemInfo panel rebuild — selectable NixOS generations (↑↓), copy rebuild command via OSC52 (c/Enter)
 
 **Web API & Auth**
 - `/api/grid` endpoint with optional `?window_id=` parameter for window-specific grid snapshots
