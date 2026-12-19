@@ -841,9 +841,15 @@ pub fn draw_copy_mode(
     f.render_widget(Paragraph::new(out_lines), content);
 
     let footer_text = if searching || !search_query.is_empty() {
-        format!("SEARCH: {}_", search_query)
+        let count = crate::copy_mode::count_matches(lines, search_query);
+        let match_text = if count == 0 {
+            "no match".to_string()
+        } else {
+            format!("{} match{}", count, if count == 1 { "" } else { "es" })
+        };
+        format!("SEARCH: /{}{} ({})", search_query, if searching { "_" } else { "" }, match_text)
     } else {
-        "COPY  hjkl move · PgUp/PgDn scroll · g/G first/last · Space/v select · y/Enter yank · / search · n/N next/prev · Esc".to_string()
+        "COPY  hjkl move · PgUp/PgDn scroll · g/G first/last · Space/v select · y yank · Y yank line · / search · n/N next/prev · Esc".to_string()
     };
 
     f.render_widget(

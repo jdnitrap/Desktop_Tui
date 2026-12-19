@@ -75,6 +75,71 @@ pub fn clamp_cursor(lines: &[String], row: usize, col: usize) -> (usize, usize) 
     (row, col)
 }
 
+pub fn yank_line(lines: &[String], row: usize) -> String {
+    if row >= lines.len() {
+        return String::new();
+    }
+    lines[row].clone()
+}
+
+pub fn count_matches(lines: &[String], query: &str) -> usize {
+    if query.is_empty() || lines.is_empty() {
+        return 0;
+    }
+    let query_chars: Vec<char> = query.to_lowercase().chars().collect();
+    let qlen = query_chars.len();
+    if qlen == 0 {
+        return 0;
+    }
+
+    let mut count = 0;
+    for line in lines {
+        let line_chars: Vec<char> = line.to_lowercase().chars().collect();
+        let last = line_chars.len().saturating_sub(qlen);
+        for col in 0..=last {
+            if line_chars[col..col + qlen] == query_chars[..] {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+pub fn find_match_index(
+    lines: &[String],
+    query: &str,
+    from: (usize, usize),
+    forward: bool,
+) -> Option<usize> {
+    if query.is_empty() || lines.is_empty() {
+        return None;
+    }
+
+    let query_chars: Vec<char> = query.to_lowercase().chars().collect();
+    let qlen = query_chars.len();
+    if qlen == 0 {
+        return None;
+    }
+
+    let mut match_index = 0;
+    for (row, line) in lines.iter().enumerate() {
+        let line_chars: Vec<char> = line.to_lowercase().chars().collect();
+        let last = line_chars.len().saturating_sub(qlen);
+        for col in 0..=last {
+            if line_chars[col..col + qlen] == query_chars[..] {
+                if forward && (row, col) > from {
+                    return Some(match_index);
+                }
+                if !forward && (row, col) < from {
+                    return Some(match_index);
+                }
+                match_index += 1;
+            }
+        }
+    }
+    None
+}
+
 pub fn find_match(
     lines: &[String],
     query: &str,
@@ -217,5 +282,40 @@ mod tests {
         let lines = vec!["hello".into(), "world".into()];
         let result = find_match(&lines, "xyz", (0, 0), true);
         assert_eq!(result, None);
+    }
+
+    #[test]
+    fn yank_entire_line() {
+        let lines = vec!["hello world".into(), "foo bar".into()];
+        let result = yank_line(&lines, 0);
+        assert_eq!(result, "hello world");
+    }
+
+    #[test]
+    fn yank_line_out_of_bounds() {
+        let lines = vec!["hello".into()];
+        let result = yank_line(&lines, 5);
+        assert_eq!(result, "");
+    }
+
+    #[test]
+    fn count_matches_simple() {
+        let lines = vec!["hello hello world".into(), "hello".into()];
+        let count = count_matches(&lines, "hello");
+        assert_eq!(count, 3);
+    }
+
+    #[test]
+    fn count_matches_case_insensitive() {
+        let lines = vec!["Hello HELLO hello".into()];
+        let count = count_matches(&lines, "hello");
+        assert_eq!(count, 3);
+    }
+
+    #[test]
+    fn count_matches_empty_query() {
+        let lines = vec!["hello".into()];
+        let count = count_matches(&lines, "");
+        assert_eq!(count, 0);
     }
 }

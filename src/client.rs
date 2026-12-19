@@ -1131,6 +1131,31 @@ impl Client {
                 self.copy_selecting = false;
                 self.copy_anchor = None;
             }
+            KeyCode::Char('Y') => {
+                let (row, _) = self.copy_cursor;
+                let text = crate::copy_mode::yank_line(&self.copy_lines, row);
+                if !text.is_empty() {
+                    if let Ok(mut hist) = self.clipboard_history.lock() {
+                        crate::clipboard_history::push_clipboard_history(&mut hist, text.clone());
+                    }
+                    use base64::Engine;
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(text.as_bytes());
+                    let seq = format!("\x1b]52;c;{}\x07", b64);
+                    let _ = write!(std::io::stdout(), "{}", seq);
+                    let _ = std::io::stdout().flush();
+                    let msg = "Yanked line".to_string();
+                    if let Ok(mut ntf) = self.notification.lock() {
+                        *ntf = Some(crate::ui::Notification::new(msg.clone()));
+                    }
+                    if let Ok(mut log) = self.notification_log.lock() {
+                        log.insert(0, msg);
+                        log.truncate(30);
+                    }
+                }
+                self.mode = AppMode::Normal;
+                self.copy_selecting = false;
+                self.copy_anchor = None;
+            }
             KeyCode::PageUp => {
                 let (r, c) = self.copy_cursor;
                 let visible_rows = 10;
