@@ -325,5 +325,61 @@
     setInterval(fetchState, 2000);
     setInterval(fetchGrid, 2000);
   </script>
+  <div class="form-section">
+    <h2>Attach (Remote)</h2>
+    <input type="text" id="attachInput" placeholder="Type to inject..." style="width: 300px;">
+    <button onclick="sendAttachInput()">Send</button>
+    <pre id="attachGrid">Attach grid...</pre>
+  </div>
+  <script>
+    let attachWS = null;
+
+    function connectAttachWS() {
+      if (attachWS && attachWS.readyState === WebSocket.OPEN) {
+        return;
+      }
+
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const port = window.location.port || (window.location.protocol === 'https:' ? 443 : 80);
+      let url = `${protocol}//127.0.0.1:${port}/ws`;
+
+      if (token) {
+        url += `?token=${encodeURIComponent(token)}`;
+      }
+
+      attachWS = new WebSocket(url);
+
+      attachWS.onopen = () => {
+        console.log('Attach WS connected');
+      };
+
+      attachWS.onerror = () => {
+        console.error('Attach WS error');
+        document.getElementById('attachGrid').textContent = 'WebSocket error';
+      };
+
+      attachWS.onclose = () => {
+        console.log('Attach WS closed');
+        attachWS = null;
+      };
+    }
+
+    function sendAttachInput() {
+      let text = document.getElementById("attachInput").value;
+      if (!text) return;
+
+      connectAttachWS();
+
+      if (!attachWS || attachWS.readyState !== WebSocket.OPEN) {
+        setTimeout(() => sendAttachInput(), 100);
+        return;
+      }
+
+      const msg = JSON.stringify({Paste: {text: text + '\n'}});
+      attachWS.send(msg);
+      document.getElementById("attachInput").value = "";
+      document.getElementById('attachGrid').textContent = 'Sent: ' + text;
+    }
+  </script>
 </body>
 </html>

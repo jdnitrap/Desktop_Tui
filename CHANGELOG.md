@@ -15,6 +15,7 @@
 - Focus mode — `Ctrl+Space z` hides dock and hints, maximizes focused pane for distraction-free editing
 - Graphics blit toehold — Kitty graphics APC sequence generation (`desktop-tui blit-test`); Sixel blit deferred
 - Runner — `Ctrl+Space ;` actions: calc, NixOS generations, copy rebuild command
+- Remote attach web UI — skeleton with Attach mode, grid display, text input (full binary stream deferred)
 - Layout `[[panes]]` — declarative pane spawn on `layout apply` (cap 6)
 - Copy mode polish — `Y` to yank entire line; search query now displays match count in footer
 - NixOS documentation — rebuild panel overview, daemon/attach, limitations (no privileged switch)
