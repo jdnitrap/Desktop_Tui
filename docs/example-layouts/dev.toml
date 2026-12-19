@@ -1,0 +1,10 @@
+# Development layout: editor on right, shell on left
+layout = "vsplit"
+
+[[panes]]
+command = "bash"
+title = "shell"
+
+[[panes]]
+command = "bash"
+title = "editor"

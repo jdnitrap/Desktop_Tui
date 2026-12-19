@@ -10,6 +10,7 @@
 - Session discovery — `desktop-tui ls` / `list-sessions` command to view named sessions before attach
 - Focus mode — `Ctrl+Space z` hides dock and hints, maximizes focused pane for distraction-free editing
 - Runner — `Ctrl+Space ;` actions: calc, NixOS generations, copy rebuild command
+- Layout `[[panes]]` — declarative pane spawn on `layout apply` (cap 6)
 
 **Web API & Auth**
 - `/api/grid` endpoint with optional `?window_id=` parameter for window-specific grid snapshots

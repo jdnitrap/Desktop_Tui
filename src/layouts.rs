@@ -2,11 +2,24 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::fs;
 
+const MAX_PANES: usize = 6;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PaneConfig {
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LayoutConfig {
     pub layout: String,
     #[serde(default)]
     pub workspace: Option<u16>,
+    #[serde(default)]
+    pub panes: Vec<PaneConfig>,
 }
 
 impl LayoutConfig {
@@ -21,8 +34,14 @@ impl LayoutConfig {
         }
 
         let content = fs::read_to_string(&layout_path)?;
-        let config: LayoutConfig = toml::from_str(&content)?;
+        let mut config: LayoutConfig = toml::from_str(&content)?;
         validate_layout(&config.layout)?;
+
+        // Cap panes at MAX_PANES
+        if config.panes.len() > MAX_PANES {
+            config.panes.truncate(MAX_PANES);
+        }
+
         Ok(config)
     }
 }
@@ -49,5 +68,60 @@ pub fn layout_name_to_enum(name: &str) -> Result<crate::wm::TileLayout> {
         "monocle" => Ok(crate::wm::TileLayout::Monocle),
         "master" => Ok(crate::wm::TileLayout::Master),
         _ => anyhow::bail!("Unknown layout: {}", name),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_layout_without_panes() {
+        let toml_str = r#"
+layout = "vsplit"
+workspace = 0
+"#;
+        let config: LayoutConfig = toml::from_str(toml_str).unwrap();
+        assert_eq!(config.layout, "vsplit");
+        assert_eq!(config.workspace, Some(0));
+        assert!(config.panes.is_empty());
+    }
+
+    #[test]
+    fn test_parse_layout_with_panes() {
+        let toml_str = r#"
+layout = "vsplit"
+
+[[panes]]
+command = "bash"
+
+[[panes]]
+command = "bash"
+title = "shell-2"
+"#;
+        let config: LayoutConfig = toml::from_str(toml_str).unwrap();
+        assert_eq!(config.layout, "vsplit");
+        assert_eq!(config.panes.len(), 2);
+        assert_eq!(config.panes[0].command, "bash");
+        assert_eq!(config.panes[1].command, "bash");
+        assert_eq!(config.panes[1].title, Some("shell-2".to_string()));
+    }
+
+    #[test]
+    fn test_parse_layout_with_panes_and_args() {
+        let toml_str = r#"
+layout = "hsplit"
+
+[[panes]]
+command = "bash"
+args = ["-lc", "htop"]
+title = "htop"
+"#;
+        let config: LayoutConfig = toml::from_str(toml_str).unwrap();
+        assert_eq!(config.layout, "hsplit");
+        assert_eq!(config.panes.len(), 1);
+        assert_eq!(config.panes[0].command, "bash");
+        assert_eq!(config.panes[0].args, vec!["-lc", "htop"]);
+        assert_eq!(config.panes[0].title, Some("htop".to_string()));
     }
 }

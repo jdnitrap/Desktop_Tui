@@ -1033,6 +1033,44 @@ async fn handle_client(
                                                         continue;
                                                     }
                                                 }
+
+                                                // Collect panes to launch and release lock
+                                                let panes_to_launch: Vec<_> = if !layout_config.panes.is_empty() {
+                                                    let current_windows = wm_guard.workspaces[target_ws].len();
+                                                    let panes_needed = layout_config.panes.len();
+
+                                                    if current_windows < panes_needed {
+                                                        layout_config.panes.iter().skip(current_windows).cloned().collect()
+                                                    } else {
+                                                        Vec::new()
+                                                    }
+                                                } else {
+                                                    Vec::new()
+                                                };
+                                                drop(wm_guard);
+
+                                                // Launch panes after releasing the lock
+                                                for pane in panes_to_launch {
+                                                    let title = pane.title.clone().unwrap_or_else(|| pane.command.clone());
+                                                    let spawn_result = crate::pty::PtyPane::new_with_command(&pane.command, &pane.args).await;
+                                                    match spawn_result {
+                                                        Ok(pty_pane) => {
+                                                            let mut wm_guard = wm.lock().await;
+                                                            wm_guard.active_workspace = target_ws;
+                                                            wm_guard.adopt_window(&title, &pane.command, &pane.args, pty_pane);
+                                                            if let Some(w) = wm_guard.workspaces[target_ws].last_mut() {
+                                                                w.title_locked = true;
+                                                            }
+                                                            drop(wm_guard);
+                                                        }
+                                                        Err(e) => {
+                                                            write_daemon_msg(&mut writer, &DaemonMessage::Error(e.to_string())).await?;
+                                                        }
+                                                    }
+                                                }
+
+                                                // Re-acquire lock for consistency check
+                                                let _wm_guard = wm.lock().await;
                                             } else {
                                                 drop(wm_guard);
                                                 write_daemon_msg(&mut writer, &DaemonMessage::Error(
@@ -1041,7 +1079,6 @@ async fn handle_client(
                                                     .await?;
                                                 continue;
                                             }
-                                            drop(wm_guard);
                                         }
                                         Err(e) => {
                                             write_daemon_msg(&mut writer, &DaemonMessage::Error(e.to_string()))

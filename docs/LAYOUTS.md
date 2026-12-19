@@ -1,58 +1,86 @@
-# Layouts — Declarative Window Tiling
+# Layouts Guide
 
-Desktop TUI supports declarative layout presets as TOML files under
-`~/.config/desktop-tui/layouts/`. Apply them by name via keybinding or CLI.
+Desktop_TUI supports declarative layout files to organize your workspace with predefined tiling modes and optional panes.
 
-## Layout Schema
+## Layout Files
+
+Layout files are stored in `~/.config/desktop-tui/layouts/` as TOML files.
+
+### Basic Layout (Tiling Mode Only)
+
+The simplest layout specifies only the tiling mode:
 
 ```toml
-layout = "master" | "vsplit" | "hsplit" | "monocle" | "single"
-# aliases: "vertical" → vsplit, "horizontal" → hsplit
-workspace = 0  # optional; currently only used as an in-range check
+layout = "vsplit"
 ```
 
-**`layout`** (required):
+**Supported layouts:**
+- `single` — Single pane, no splits
+- `vsplit` (or `vertical`) — Vertical split (two panes left/right)
+- `hsplit` (or `horizontal`) — Horizontal split (two panes top/bottom)
+- `monocle` — Full-screen pane with hidden others
+- `master` — Master/detail layout (larger left pane)
 
-- `"master"` — focused pane ~60% left; remaining panes stack on the right
-- `"vsplit"` / `"vertical"` — equal-width columns
-- `"hsplit"` / `"horizontal"` — equal-height rows
-- `"monocle"` — focused pane full-bleed
-- `"single"` — one pane
+### Layout with Panes
 
-Layout state is **per-workspace** on the daemon. Each workspace has its own layout
-stored in `workspace_layouts`. `ApplyLayout` applies a layout to the specified
-workspace (or active workspace if `workspace` is omitted). Session restore
-persists per-workspace layouts in `workspace_layouts`.
+You can declare panes to be spawned automatically when the layout is applied:
+
+```toml
+layout = "vsplit"
+workspace = 0  # Optional: apply to workspace 0
+
+[[panes]]
+command = "bash"
+
+[[panes]]
+command = "bash"
+title = "editor"
+```
+
+Each pane supports:
+- `command` (required) — The command to run (e.g. `bash`, `nvim`, `htop`)
+- `args` (optional) — Command arguments as a list
+- `title` (optional) — Custom window title (defaults to command name)
+
+### Example: Development Layout
+
+```toml
+layout = "vsplit"
+
+[[panes]]
+command = "bash"
+title = "shell"
+
+[[panes]]
+command = "bash"
+args = ["-lc", "nvim"]
+title = "editor"
+```
 
 ## Applying Layouts
 
-### Keybinding
+Apply a layout using the prefix key:
 
-`Ctrl+Space L` → type the layout file name (without `.toml`) → Enter.
+1. Press `Ctrl+Space` to enter prefix mode
+2. Press `L` to open layout selection
+3. Type the layout name (e.g. `dev`) and press Enter
 
-### CLI
+Or use the CLI:
 
 ```bash
-desktop-tui layout apply master
-desktop-tui layout apply vertical
-desktop-tui layout apply master --workspace 0
-desktop-tui layout apply hsplit --workspace 2
+desktop-tui layout apply dev
 ```
 
-The optional `--workspace N` flag applies the layout to workspace N (0-based).
-If omitted, the layout is applied to the active workspace.
+### Behavior
 
-## Examples
+- **Without panes:** Only the tiling mode is applied. Existing windows are rearranged.
+- **With panes:** 
+  - If the workspace has fewer windows than declared panes, new windows are launched to reach the pane count
+  - If the workspace already has enough windows, the layout is applied without launching new ones
+  - Maximum 6 panes per layout
 
-Copy from `docs/example-layouts/` into `~/.config/desktop-tui/layouts/`:
+## Limitations
 
-- `master.toml`
-- `vertical.toml` (`layout = "vertical"` alias for vsplit)
-- `horizontal.toml` (`layout = "horizontal"` alias for hsplit)
-- `monocle.toml`
-
-## Persistence
-
-Applied layouts are kept across spawn/close while the layout is `monocle` or
-`master`. Auto `single` / `vsplit` / `hsplit` still follow tiled window count.
-Session restore writes the layout string into `session.json`.
+- Panes are launched sequentially; they may not fill in the exact tiling positions immediately
+- Commands must be available in `$PATH` or specified as absolute paths
+- GUI applications may not display correctly in a TTY environment
