@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
+**UX polish & NixOS surface** — SystemInfo generations panel, rebuild command copy, improved docs, layout depth & scratch session, overview/runner modes.
+
 ### Added
 
 **Session & UX**
@@ -29,7 +33,7 @@
 - Multi-divider tile drag — drag multiple split edges simultaneously
 - Session GUI/float restore — GUI app placeholders and float state restored on daemon restart
 
----
+
 
 ## [0.1.0] - 2026-12-17
 

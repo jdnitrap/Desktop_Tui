@@ -2,6 +2,8 @@
 
 A full desktop environment that lives in the terminal: status bar, launcher, workspaces, and native PTY shell integration. Designed for **NixOS** but works on any Linux distribution with Rust and the required dependencies.
 
+> **0.2.0** — See [CHANGELOG](CHANGELOG.md) for release notes.
+
 **Features:**
 - **Daemon + client architecture** — Apps keep running when you detach; attach from multiple terminals
 - **Tiling window manager** — Automatic layout splits; full keyboard + mouse control
