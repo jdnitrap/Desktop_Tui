@@ -23,6 +23,17 @@ Output: JSON-like text lines + overall `drm_status: available|unavailable`
 - Practical GUI support (MVP) uses `cage` + `grim` or similar headless Wayland + render-to-bitmap.
 - Full compositor embed (KMS modeset, seat access) deferred post-MVP.
 
+## Embed Roadmap
+
+**Phased approach** (read-only → framebuffer → TTY):
+
+1. **Render-node read-only probe** (toehold): `desktop-tui drm-embed-probe` lists `/dev/dri/renderD*`, opens read-only. Status: `embed_status=not_implemented`.
+2. **GBM/EGL framebuffer** (future): allocate GPU surface via GBM, render GUI app to it.
+3. **Vulkan direct render** (future): Vulkan-based render target.
+4. **TTY cell mapping** (future): convert framebuffer pixels to TTY cells + colors (sixel/kitty or dithered ANSI).
+
+**Current status:** Step 1 (probe) only. No modeset, no KMS, no seat access.
+
 ## Next Steps (Future)
 
 1. Conditional launch: if DRM available and config enabled, spawn a nested Wayland session.

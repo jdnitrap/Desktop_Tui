@@ -148,6 +148,9 @@ async fn main() -> Result<()> {
         Some("drm-probe") => {
             drm_probe_command()?;
         }
+        Some("drm-embed-probe") => {
+            drm_embed_probe_command()?;
+        }
         Some("state") => {
             state_command().await?;
         }
@@ -1096,6 +1099,57 @@ async fn plugin_run_command(args: Vec<String>) -> Result<()> {
     } else {
         std::process::exit(1);
     }
+}
+
+fn drm_embed_probe_command() -> Result<()> {
+    use std::fs;
+    use std::path::Path;
+
+    let dri_path = Path::new("/dev/dri");
+    let mut render_nodes = Vec::new();
+
+    // List render nodes
+    if dri_path.exists() {
+        if let Ok(entries) = fs::read_dir(dri_path) {
+            for entry in entries.flatten() {
+                if let Some(name) = entry.file_name().to_str() {
+                    if name.starts_with("renderD") {
+                        render_nodes.push(entry.path());
+                    }
+                }
+            }
+        }
+    }
+
+    println!("drm_render_nodes: {}", render_nodes.len());
+    for node in &render_nodes {
+        println!("  {:?}", node);
+    }
+
+    // Try to open first render node read-only
+    let mut render_accessible = false;
+    if let Some(node) = render_nodes.first() {
+        match std::fs::OpenOptions::new().read(true).open(node) {
+            Ok(_) => {
+                render_accessible = true;
+                println!("render_node_opened: ok");
+            }
+            Err(e) => {
+                println!("render_node_opened: err({})", e);
+            }
+        }
+    }
+
+    println!(
+        "embed_status: {}",
+        if render_accessible {
+            "not_implemented"
+        } else {
+            "unavailable"
+        }
+    );
+
+    Ok(())
 }
 
 async fn plugin_load_command(args: Vec<String>) -> Result<()> {
