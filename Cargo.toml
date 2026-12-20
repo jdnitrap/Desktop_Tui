@@ -28,12 +28,14 @@ tower = { version = "0.4", optional = true }
 futures-util = { version = "0.3", optional = true }
 tokio-tungstenite = { version = "0.24", optional = true }
 wasmtime = { version = "17", optional = true }
+image = { version = "0.24", features = ["png"], optional = true }
 
 [features]
-default = []
+default = ["wallpaper-png"]
 gpm = []
 web = ["dep:axum", "dep:tower-http", "dep:tower", "dep:futures-util", "dep:tokio-tungstenite"]
 wasm-plugins = ["dep:wasmtime"]
+wallpaper-png = ["dep:image"]
 
 [profile.dev]
 opt-level = 1

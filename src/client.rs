@@ -57,6 +57,7 @@ pub struct Client {
     dock_icons: bool,
     wallpaper_path: Option<String>,
     wallpaper_path_toasted: bool,
+    wallpaper_png_placed: bool,
     #[cfg(feature = "gpm")]
     gpm: crate::input::GpmMouse,
 }
@@ -274,6 +275,7 @@ impl Client {
             dock_icons,
             wallpaper_path,
             wallpaper_path_toasted: false,
+            wallpaper_png_placed: false,
             #[cfg(feature = "gpm")]
             gpm,
         })
@@ -343,6 +345,36 @@ impl Client {
                         log.truncate(30);
                     }
                     self.wallpaper_path_toasted = true;
+                }
+            }
+
+            // Decode and place PNG wallpaper once per session
+            if !self.wallpaper_png_placed {
+                if let Some(path) = &self.wallpaper_path {
+                    if path.ends_with(".png") || path.ends_with(".PNG") {
+                        match crate::wallpaper::decode_png_wallpaper(path, 80, 24) {
+                            Some((width, height, rgb_data)) => {
+                                let seq = crate::wallpaper::kitty_place_png_at(
+                                    0, 1, &rgb_data, width, height,
+                                );
+                                let _ = std::io::Write::write_all(&mut std::io::stdout(), &seq);
+                                let _ = std::io::stdout().flush();
+                                if let Ok(mut n) = self.notification.lock() {
+                                    *n = Some(crate::ui::Notification::new(
+                                        "PNG wallpaper: placed".to_string(),
+                                    ));
+                                }
+                            }
+                            None => {
+                                if let Ok(mut n) = self.notification.lock() {
+                                    *n = Some(crate::ui::Notification::new(
+                                        "PNG wallpaper: decode failed".to_string(),
+                                    ));
+                                }
+                            }
+                        }
+                        self.wallpaper_png_placed = true;
+                    }
                 }
             }
 

@@ -17,6 +17,7 @@ mod terminal;
 mod alacritty_vt;
 mod input;
 mod vt_graphics;
+mod wallpaper;
 mod plugin_hello;
 mod runner;
 
@@ -147,6 +148,9 @@ async fn main() -> Result<()> {
         }
         Some("sixel-pane-test") => {
             sixel_pane_test_command().await?;
+        }
+        Some("png-wall-test") => {
+            png_wall_test_command(args)?;
         }
         Some("drm-probe") => {
             drm_probe_command()?;
@@ -877,6 +881,38 @@ async fn sixel_pane_test_command() -> Result<()> {
     // Place a Sixel graphic at screen position 0,0 (top-left)
     let seq = crate::vt_graphics::sixel_place_rgb_at(0, 0);
     use std::io::Write;
+    std::io::stdout().write_all(&seq)?;
+    std::io::stdout().flush()?;
+    Ok(())
+}
+
+fn png_wall_test_command(args: Vec<String>) -> Result<()> {
+    // Usage: desktop-tui png-wall-test [path.png]
+    // Decodes PNG (or a generated 2×2 red fallback) and writes Kitty place bytes to stdout.
+    use std::io::Write;
+
+    let path = if args.len() >= 3 {
+        args[2].clone()
+    } else {
+        let p = std::env::temp_dir().join("dtui_png_wall_test.png");
+        #[cfg(feature = "wallpaper-png")]
+        {
+            let mut img = image::RgbImage::new(2, 2);
+            for px in img.pixels_mut() {
+                *px = image::Rgb([255, 0, 0]);
+            }
+            img.save(&p)?;
+        }
+        #[cfg(not(feature = "wallpaper-png"))]
+        {
+            anyhow::bail!("wallpaper-png feature disabled");
+        }
+        p.to_string_lossy().into_owned()
+    };
+
+    let (w, h, rgb) = crate::wallpaper::decode_png_wallpaper(&path, 80, 24)
+        .ok_or_else(|| anyhow::anyhow!("decode_png_wallpaper failed for {path}"))?;
+    let seq = crate::wallpaper::kitty_place_png_at(0, 1, &rgb, w, h);
     std::io::stdout().write_all(&seq)?;
     std::io::stdout().flush()?;
     Ok(())
