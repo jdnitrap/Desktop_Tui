@@ -1073,6 +1073,7 @@ pub fn draw_dock(
     num_windows: usize,
     workspace_attention: &[bool],
     theme: ThemeMode,
+    dock_icons: bool,
 ) {
     let mut dock_text = String::new();
 
@@ -1102,16 +1103,20 @@ pub fn draw_dock(
         }
     }
 
-    dock_text.push_str("  |  ");
-
-    // Window count
-    if num_windows == 0 {
-        dock_text.push_str("(no windows)");
+    if dock_icons {
+        dock_text.push_str("  |  1:sh  2:htop  3:top  4:bash");
     } else {
-        dock_text.push_str(&format!("({} window{})", num_windows, if num_windows == 1 { "" } else { "s" }));
-    }
+        dock_text.push_str("  |  ");
 
-    dock_text.push_str("  |  Ctrl+Space+? for help");
+        // Window count
+        if num_windows == 0 {
+            dock_text.push_str("(no windows)");
+        } else {
+            dock_text.push_str(&format!("({} window{})", num_windows, if num_windows == 1 { "" } else { "s" }));
+        }
+
+        dock_text.push_str("  |  Ctrl+Space+? for help");
+    }
 
     let dock_para = Paragraph::new(dock_text)
         .style(Theme::style_bar(theme))

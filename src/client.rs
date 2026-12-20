@@ -54,6 +54,9 @@ pub struct Client {
     hints_position: String,
     focus_mode: bool,
     rebuild_priv_pending: bool,
+    dock_icons: bool,
+    wallpaper_path: Option<String>,
+    wallpaper_path_toasted: bool,
     #[cfg(feature = "gpm")]
     gpm: crate::input::GpmMouse,
 }
@@ -208,6 +211,8 @@ impl Client {
 
         // Load config to get hints settings for initial resize
         let config = crate::config::Config::load().unwrap_or_default();
+        let dock_icons = config.dock_icons;
+        let wallpaper_path = config.wallpaper_path.clone();
 
         // Tell the daemon the pane content size so bash gets a correct winsize.
         if let Ok((cols, rows)) = crossterm::terminal::size() {
@@ -266,6 +271,9 @@ impl Client {
             hints_position: config.hints_position,
             focus_mode: false,
             rebuild_priv_pending: false,
+            dock_icons,
+            wallpaper_path,
+            wallpaper_path_toasted: false,
             #[cfg(feature = "gpm")]
             gpm,
         })
@@ -317,6 +325,26 @@ impl Client {
             }
 
             terminal.draw(|f| self.draw(f))?;
+
+            // Check wallpaper path once
+            if !self.wallpaper_path_toasted {
+                if let Some(path) = &self.wallpaper_path {
+                    let exists = std::path::Path::new(path).exists();
+                    let msg = if exists {
+                        format!("Wallpaper: {}", path)
+                    } else {
+                        format!("Wallpaper missing: {}", path)
+                    };
+                    if let Ok(mut n) = self.notification.lock() {
+                        *n = Some(crate::ui::Notification::new(msg.clone()));
+                    }
+                    if let Ok(mut log) = self.notification_log.lock() {
+                        log.insert(0, msg);
+                        log.truncate(30);
+                    }
+                    self.wallpaper_path_toasted = true;
+                }
+            }
 
             // Emit Kitty placement for focused window with graphics
             self.emit_kitty_placement_if_graphics().await?;
@@ -683,6 +711,33 @@ impl Client {
                     json.push('\n');
                     self.tx.send(json.into_bytes())?;
                     return Ok(());
+                }
+
+                // Dock icon launches: keys 1-4 when dock_icons enabled
+                if self.dock_icons {
+                    if let KeyCode::Char(c @ '1'..='4') = key.code {
+                        let commands = ["sh", "htop", "top", "bash"];
+                        let idx = (c as usize) - ('1' as usize);
+                        if idx < commands.len() {
+                            let command = commands[idx].to_string();
+                            let config = crate::config::Config::load().unwrap_or_default();
+                            let matched_rule = crate::config::match_rule(&config.rules, &command, &command);
+                            let (workspace, title) = matched_rule
+                                .map(|rule| (rule.workspace, rule.title.clone()))
+                                .unwrap_or((None, None));
+
+                            let msg = ClientMessage::Launch {
+                                command,
+                                args: vec![],
+                                workspace,
+                                title,
+                            };
+                            let mut json = serde_json::to_string(&msg)?;
+                            json.push('\n');
+                            self.tx.send(json.into_bytes())?;
+                            return Ok(());
+                        }
+                    }
                 }
 
                 self.send_key_to_daemon(key).await?;
@@ -1813,6 +1868,31 @@ impl Client {
             crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)
         ) && mouse.row + 1 == rows
         {
+            // Check for dock icon clicks first (if enabled)
+            if self.dock_icons && mouse.column >= 17 {
+                let icon_col = ((mouse.column - 17) / 7) as usize;
+                if icon_col < 4 {
+                    let commands = ["sh", "htop", "top", "bash"];
+                    let command = commands[icon_col].to_string();
+                    let config = crate::config::Config::load().unwrap_or_default();
+                    let matched_rule = crate::config::match_rule(&config.rules, &command, &command);
+                    let (workspace, title) = matched_rule
+                        .map(|rule| (rule.workspace, rule.title.clone()))
+                        .unwrap_or((None, None));
+
+                    let msg = ClientMessage::Launch {
+                        command,
+                        args: vec![],
+                        workspace,
+                        title,
+                    };
+                    let mut json = serde_json::to_string(&msg)?;
+                    json.push('\n');
+                    self.tx.send(json.into_bytes())?;
+                    return Ok(());
+                }
+            }
+
             // Dock draws four 3-column slots: `[1]` / ` 2 ` …
             let slot = (mouse.column / 3) as usize;
             if slot < 4 {
@@ -2501,6 +2581,7 @@ impl Client {
                     .unwrap_or(0),
                 &workspace_attention,
                 theme,
+                self.dock_icons,
             );
 
             // Draw hints at bottom if enabled and position is "bottom"

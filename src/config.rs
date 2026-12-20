@@ -70,6 +70,10 @@ pub struct Config {
     pub rebuild_privileged: bool,
     #[serde(default = "default_wallpaper")]
     pub wallpaper: String,
+    #[serde(default)]
+    pub dock_icons: bool,
+    #[serde(default)]
+    pub wallpaper_path: Option<String>,
 }
 
 fn default_hints() -> bool {
@@ -97,6 +101,8 @@ impl Default for Config {
             web_token: None,
             rebuild_privileged: false,
             wallpaper: "none".to_string(),
+            dock_icons: false,
+            wallpaper_path: None,
         }
     }
 }
