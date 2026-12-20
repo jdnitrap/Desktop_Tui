@@ -389,3 +389,22 @@ pub fn kitty_place_rgb_at(col: u16, row: u16) -> Vec<u8> {
 
     seq
 }
+
+pub fn sixel_place_rgb_at(col: u16, row: u16) -> Vec<u8> {
+    // Minimal Sixel graphics command for a 2×2 red pixel block.
+    // Format: ESC P <params> q <sixel-data> ESC \
+    // We emit: cursor-to-position + sixel data
+
+    let mut seq = Vec::new();
+
+    // Cursor position: ESC [ <row+1> ; <col+1> H
+    let cup = format!("\x1b[{};{}H", row + 1, col + 1);
+    seq.extend_from_slice(cup.as_bytes());
+
+    // Sixel data: ESC P q <color-defs> <sixel-pixels> ESC \
+    // Define color 0 as red (255, 0, 0) and emit a 2×2 block
+    let sixel = "\x1bPq\"1;1;80;25#0;2;255;0;0#0!2-!2-\x1b\\";
+    seq.extend_from_slice(sixel.as_bytes());
+
+    seq
+}

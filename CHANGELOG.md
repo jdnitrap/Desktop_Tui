@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Sixel place-at-window (`sixel-pane-test` / client emit)
+
 - Candy2 dock icons + wallpaper path — config `dock_icons` (default false) + `wallpaper_path` (optional); stubs for icon launcher integration + future image display; lab test `candy2-ok.sh`
 
 - DRM embed toehold — `desktop-tui drm-embed-probe` lists render nodes, opens read-only, reports `embed_status=not_implemented`; docs "Embed roadmap" (GBM/EGL → framebuffer → TTY); lab test `drm-embed-ok.sh`

@@ -145,6 +145,9 @@ async fn main() -> Result<()> {
         Some("kitty-pane-test") => {
             kitty_pane_test_command().await?;
         }
+        Some("sixel-pane-test") => {
+            sixel_pane_test_command().await?;
+        }
         Some("drm-probe") => {
             drm_probe_command()?;
         }
@@ -864,6 +867,15 @@ async fn blit_test_command() -> Result<()> {
 async fn kitty_pane_test_command() -> Result<()> {
     // Place a Kitty graphic at screen position 0,0 (top-left)
     let seq = crate::vt_graphics::kitty_place_rgb_at(0, 0);
+    use std::io::Write;
+    std::io::stdout().write_all(&seq)?;
+    std::io::stdout().flush()?;
+    Ok(())
+}
+
+async fn sixel_pane_test_command() -> Result<()> {
+    // Place a Sixel graphic at screen position 0,0 (top-left)
+    let seq = crate::vt_graphics::sixel_place_rgb_at(0, 0);
     use std::io::Write;
     std::io::stdout().write_all(&seq)?;
     std::io::stdout().flush()?;

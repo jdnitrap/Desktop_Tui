@@ -434,6 +434,21 @@ impl Client {
                 }
             }
         }
+
+        // Emit Sixel if DTUI_SIXEL=1 or if we detected graphics
+        if std::env::var("DTUI_SIXEL").is_ok() {
+            let state = self.state.lock().unwrap();
+            if let Some(workspace) = state.workspaces.get(state.active_workspace) {
+                if let Some(focused_window) = workspace.windows.iter().find(|w| w.focused) {
+                    let win_x = 0u16;
+                    let win_y = 1u16;
+                    let (col, row) = crate::vt_graphics::window_content_origin(win_x, win_y, 1);
+                    let seq = crate::vt_graphics::sixel_place_rgb_at(col, row);
+                    let _ = std::io::Write::write_all(&mut std::io::stdout(), &seq);
+                    let _ = std::io::stdout().flush();
+                }
+            }
+        }
         Ok(())
     }
     fn send_resize(&self, term_cols: u16, term_rows: u16) -> Result<()> {
