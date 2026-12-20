@@ -445,9 +445,24 @@ impl Client {
                 use crossterm::event::KeyCode;
                 match key.code {
                     KeyCode::Char('y') | KeyCode::Char('Y') if self.rebuild_priv_pending => {
-                        let _ = std::process::Command::new("pkexec").arg("true").spawn();
-                        if let Ok(mut n) = self.notification.lock() {
-                            *n = Some(crate::ui::Notification::new("Privileged rebuild initiated".to_string()));
+                        let rebuild_cmd = crate::sys::get_rebuild_command();
+                        
+                        // Check for dry-run mode
+                        if std::env::var("DTUI_REBUILD_DRY_RUN").is_ok() {
+                            let _ = std::process::Command::new("pkexec").arg("true").spawn();
+                            if let Ok(mut n) = self.notification.lock() {
+                                *n = Some(crate::ui::Notification::new("Dry-run privileged rebuild".to_string()));
+                            }
+                        } else {
+                            // Run actual rebuild command with pkexec
+                            let _ = std::process::Command::new("pkexec")
+                                .arg("sh")
+                                .arg("-c")
+                                .arg(&rebuild_cmd)
+                                .spawn();
+                            if let Ok(mut n) = self.notification.lock() {
+                                *n = Some(crate::ui::Notification::new("Privileged rebuild initiated".to_string()));
+                            }
                         }
                         self.rebuild_priv_pending = false;
                     }
@@ -563,9 +578,24 @@ impl Client {
                 if self.rebuild_priv_pending {
                     match key.code {
                         KeyCode::Char('y') | KeyCode::Char('Y') => {
-                            let _ = std::process::Command::new("pkexec").arg("true").spawn();
-                            if let Ok(mut n) = self.notification.lock() {
-                                *n = Some(crate::ui::Notification::new("Privileged rebuild initiated".to_string()));
+                            let rebuild_cmd = crate::sys::get_rebuild_command();
+                            
+                            // Check for dry-run mode
+                            if std::env::var("DTUI_REBUILD_DRY_RUN").is_ok() {
+                                let _ = std::process::Command::new("pkexec").arg("true").spawn();
+                                if let Ok(mut n) = self.notification.lock() {
+                                    *n = Some(crate::ui::Notification::new("Dry-run privileged rebuild".to_string()));
+                                }
+                            } else {
+                                // Run actual rebuild command with pkexec
+                                let _ = std::process::Command::new("pkexec")
+                                    .arg("sh")
+                                    .arg("-c")
+                                    .arg(&rebuild_cmd)
+                                    .spawn();
+                                if let Ok(mut n) = self.notification.lock() {
+                                    *n = Some(crate::ui::Notification::new("Privileged rebuild initiated".to_string()));
+                                }
                             }
                             self.rebuild_priv_pending = false;
                             return Ok(());

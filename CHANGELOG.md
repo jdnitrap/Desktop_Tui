@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Privileged rebuild switch — `rebuild_privileged = true` + y confirm now runs `pkexec sh -c <rebuild_cmd>` (nh/nixos-rebuild); `DTUI_REBUILD_DRY_RUN=1` for lab dry-run; lab test `rebuild-switch-ok.sh`
+
 - WASM plugin toehold — `desktop-tui plugin-load-wasm <file.wasm>` loads and calls `dtui_plugin_hello` export (wasmtime, feature `wasm-plugins`); returns `plugin-abi-v0:wasm-hello`; lab test `plugin-wasm-ok.sh`
 
 - Remote stream compact format — `/ws/grid?format=compact` returns `{"w":id,"c":cols,"r":rows,"t":"<text>"}` payloads; `?hz=5` query param (default 200ms, 50ms floor); lab test `remote-stream-ok.sh`
