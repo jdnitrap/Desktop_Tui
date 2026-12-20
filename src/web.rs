@@ -24,6 +24,10 @@ use crate::daemon;
 #[derive(Deserialize)]
 pub struct GridQuery {
     window_id: Option<String>,
+    #[serde(default)]
+    format: Option<String>,
+    #[serde(default)]
+    hz: Option<u32>,
 }
 
 fn percent_decode_token(encoded: &str) -> String {
@@ -173,7 +177,7 @@ async fn ws_handler(ws: WebSocketUpgrade) -> impl IntoResponse {
 }
 
 async fn ws_grid_handler(Query(params): Query<GridQuery>, ws: WebSocketUpgrade) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_ws_grid_connection(socket, params.window_id))
+    ws.on_upgrade(move |socket| handle_ws_grid_connection(socket, params))
 }
 
 async fn handle_ws_connection(socket: WebSocket) {
@@ -309,10 +313,14 @@ async fn handle_ws_connection(socket: WebSocket) {
     }
 }
 
-const GRID_PUSH_INTERVAL_MS: u64 = 500;
+const GRID_PUSH_INTERVAL_MS: u64 = 200;
 
-async fn handle_ws_grid_connection(socket: WebSocket, window_id: Option<String>) {
+async fn handle_ws_grid_connection(socket: WebSocket, query: GridQuery) {
     let (mut sender, mut _receiver) = socket.split();
+    let window_id = query.window_id.clone();
+    let format = query.format.clone().unwrap_or_else(|| "lines".to_string());
+    let hz = query.hz.unwrap_or(5);
+    let interval_ms = (1000 / hz as u64).max(50);
 
     if let Some(ref id) = window_id {
         if !id.is_empty() {
@@ -340,7 +348,7 @@ async fn handle_ws_grid_connection(socket: WebSocket, window_id: Option<String>)
     }
 
     let mut interval = tokio::time::interval(
-        std::time::Duration::from_millis(GRID_PUSH_INTERVAL_MS)
+        std::time::Duration::from_millis(interval_ms)
     );
 
     loop {
@@ -371,7 +379,13 @@ async fn handle_ws_grid_connection(socket: WebSocket, window_id: Option<String>)
             }
         };
 
-        if sender.send(axum::extract::ws::Message::Text(grid_json.to_string())).await.is_err() {
+        let msg = if format == "compact" {
+            compact_grid_json(&grid_json)
+        } else {
+            grid_json.to_string()
+        };
+
+        if sender.send(axum::extract::ws::Message::Text(msg)).await.is_err() {
             break;
         }
     }
@@ -521,6 +535,29 @@ async fn get_daemon_grid_by_id(target_window_id: &str) -> Result<serde_json::Val
     }
 
     anyhow::bail!("window not found");
+}
+
+fn compact_grid_json(grid: &serde_json::Value) -> String {
+    let window_id = grid.get("window_id").and_then(|v| v.as_str()).unwrap_or("");
+    let cols = grid.get("cols").and_then(|v| v.as_u64()).unwrap_or(80) as u16;
+    let rows = grid.get("rows").and_then(|v| v.as_u64()).unwrap_or(24) as u16;
+    
+    let lines = grid.get("lines")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default();
+    
+    serde_json::json!({
+        "w": window_id,
+        "c": cols,
+        "r": rows,
+        "t": lines
+    }).to_string()
 }
 
 #[cfg(test)]
