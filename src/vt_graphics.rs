@@ -74,6 +74,20 @@ mod kitty_graphics_tests {
     use super::*;
 
     #[test]
+    fn test_window_content_origin() {
+        let (col, row) = window_content_origin(5, 10, 1);
+        assert_eq!(col, 5);
+        assert_eq!(row, 11);
+    }
+
+    #[test]
+    fn test_window_content_origin_at_zero() {
+        let (col, row) = window_content_origin(0, 0, 1);
+        assert_eq!(col, 0);
+        assert_eq!(row, 1);
+    }
+
+    #[test]
     fn test_kitty_minimal() {
         let kitty_seq = b"\x1b_Ga=T,f=100,s=1,v=1,m=0;AAAA\x1b\\";
         let result = scan_graphics(kitty_seq);
@@ -323,6 +337,20 @@ mod preview_tests {
 /// Returns the escape sequence as a Vec<u8> for transmission to a Kitty-compatible terminal.
 /// The RGB payload is base64-encoded as required by the Kitty graphics protocol.
 pub fn kitty_place_rgb() -> Vec<u8> {
+    kitty_place_rgb_at(0, 0)
+}
+
+/// Compute window content cell origin given title bar height.
+/// Window title bar is 1 cell tall; content starts at row offset `title_height`.
+/// Input: (window_col, window_row) = on-screen cell position of window's top-left corner
+/// Returns: (content_col, content_row) = cell position of the window's content area
+pub fn window_content_origin(window_col: u16, window_row: u16, title_height: u16) -> (u16, u16) {
+    (window_col, window_row + title_height)
+}
+
+/// Generate Kitty graphics placement command at screen cell position (col, row).
+/// col/row are 0-indexed cell coordinates. Kitty uses C=column, R=row.
+pub fn kitty_place_rgb_at(col: u16, row: u16) -> Vec<u8> {
     // Build a minimal Kitty graphics command:
     // Format: ESC _ G <params>;<base64_data> ESC \
     // We'll use:
@@ -331,35 +359,33 @@ pub fn kitty_place_rgb() -> Vec<u8> {
     //   s=2    — width in pixels (2)
     //   v=2    — height in pixels (2)
     //   q=2    — quiet (no response)
+    //   C=col  — column (cell coordinate)
+    //   R=row  — row (cell coordinate)
     //   <data> — base64-encoded RGB bytes for 2×2 image (12 bytes: 2×2 pixels × 3 bytes per pixel)
 
     // 2×2 red square: each pixel is RGB(255, 0, 0)
-    // Bytes: FF 00 00 FF 00 00 FF 00 00 FF 00 00 (12 bytes total)
     let rgb_data = vec![
-        0xFF, 0x00, 0x00, // pixel (0,0) red
-        0xFF, 0x00, 0x00, // pixel (1,0) red
-        0xFF, 0x00, 0x00, // pixel (0,1) red
-        0xFF, 0x00, 0x00, // pixel (1,1) red
+        0xFF, 0x00, 0x00,
+        0xFF, 0x00, 0x00,
+        0xFF, 0x00, 0x00,
+        0xFF, 0x00, 0x00,
     ];
 
-    // Base64-encode the RGB data
     use base64::Engine;
     let engine = base64::engine::general_purpose::STANDARD;
     let encoded_data = engine.encode(&rgb_data);
 
-    // Build the APC sequence
     let mut seq = Vec::new();
-    seq.push(0x1b);         // ESC
-    seq.push(b'_');         // _
-    seq.push(b'G');         // G (Kitty graphics)
+    seq.push(0x1b);
+    seq.push(b'_');
+    seq.push(b'G');
 
-    // Append parameters and encoded data
-    seq.extend_from_slice(b"a=T,f=24,s=2,v=2,q=2;");
+    let params = format!("a=T,f=24,s=2,v=2,q=2,C={},R={};", col, row);
+    seq.extend_from_slice(params.as_bytes());
     seq.extend_from_slice(encoded_data.as_bytes());
 
-    // Append terminator
-    seq.push(0x1b);         // ESC
-    seq.push(b'\\');        // \
+    seq.push(0x1b);
+    seq.push(b'\\');
 
     seq
 }

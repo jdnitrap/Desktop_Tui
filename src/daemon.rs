@@ -1316,6 +1316,9 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                             .get_osc_title()
                             .unwrap_or_else(|| w.title.clone())
                     };
+                    // Sync graphics_detected from PTY to graphics_seen
+                    let graphics_seen = w.graphics_seen || 
+                        w.pty_pane.graphics_detected.lock().ok().map(|g| *g).unwrap_or(false);
                     if w.focused {
                         WindowSnapshot {
                             id: w.id.clone(),
@@ -1325,7 +1328,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                             screen_buffer: None,
                             grid: w.pty_pane.get_grid(),
                             is_floating: w.is_floating,
-                            graphics_seen: w.graphics_seen,
+                            graphics_seen,
                             is_gui: w.is_gui,
                             float_ox: w.float_ox,
                             float_oy: w.float_oy,
@@ -1342,7 +1345,7 @@ async fn make_daemon_state(wm: &Arc<Mutex<WindowManager>>, theme: &Arc<Mutex<The
                             screen_buffer: w.pty_pane.get_screen_buffer(),
                             grid: None,
                             is_floating: w.is_floating,
-                            graphics_seen: w.graphics_seen,
+                            graphics_seen,
                             is_gui: w.is_gui,
                             float_ox: w.float_ox,
                             float_oy: w.float_oy,

@@ -142,6 +142,9 @@ async fn main() -> Result<()> {
         Some("blit-test") => {
             blit_test_command().await?;
         }
+        Some("kitty-pane-test") => {
+            kitty_pane_test_command().await?;
+        }
         Some("drm-probe") => {
             drm_probe_command()?;
         }
@@ -845,6 +848,15 @@ async fn scan_graphics_command() -> Result<()> {
 async fn blit_test_command() -> Result<()> {
     // Generate a minimal Kitty graphics sequence and output it to stdout
     let seq = crate::vt_graphics::kitty_place_rgb();
+    use std::io::Write;
+    std::io::stdout().write_all(&seq)?;
+    std::io::stdout().flush()?;
+    Ok(())
+}
+
+async fn kitty_pane_test_command() -> Result<()> {
+    // Place a Kitty graphic at screen position 0,0 (top-left)
+    let seq = crate::vt_graphics::kitty_place_rgb_at(0, 0);
     use std::io::Write;
     std::io::stdout().write_all(&seq)?;
     std::io::stdout().flush()?;

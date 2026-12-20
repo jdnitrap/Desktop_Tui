@@ -318,6 +318,9 @@ impl Client {
 
             terminal.draw(|f| self.draw(f))?;
 
+            // Emit Kitty placement for focused window with graphics
+            self.emit_kitty_placement_if_graphics().await?;
+
             // Load scrollback once the GetScrollback reply arrives (do not clear pending early).
             if self.copy_pending_scrollback && self.mode == AppMode::CopyMode {
                 if let Ok(mut sb) = self.scrollback.lock() {
@@ -386,6 +389,25 @@ impl Client {
         Ok(())
     }
 
+
+    async fn emit_kitty_placement_if_graphics(&self) -> Result<()> {
+        let state = self.state.lock().unwrap();
+        if let Some(workspace) = state.workspaces.get(state.active_workspace) {
+            if let Some(focused_window) = workspace.windows.iter().find(|w| w.focused) {
+                if focused_window.graphics_seen {
+                    if let Some(_grid) = &focused_window.grid {
+                        let win_x = 0u16;
+                        let win_y = 1u16;
+                        let (col, row) = crate::vt_graphics::window_content_origin(win_x, win_y, 1);
+                        let seq = crate::vt_graphics::kitty_place_rgb_at(col, row);
+                        let _ = std::io::Write::write_all(&mut std::io::stdout(), &seq);
+                        let _ = std::io::stdout().flush();
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
     fn send_resize(&self, term_cols: u16, term_rows: u16) -> Result<()> {
         let (cols, rows) = if self.focus_mode {
             // In focus mode, ignore hints and dock

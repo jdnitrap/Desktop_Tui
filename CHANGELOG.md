@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Kitty graphics pane placement — `desktop-tui kitty-pane-test` emits Kitty APC with cell coordinates (C=col, R=row); `window_content_origin()` helper for title+content positioning; lab test `kitty-pane-ok.sh`
+
 - Config `wallpaper` = none|dim|ember — workspace background fill (candy toehold)
 
 - `drm-probe` — read-only DRM/KMS availability spike (`docs/DRM.md`); embed still deferred
