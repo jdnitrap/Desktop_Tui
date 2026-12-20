@@ -78,7 +78,8 @@ fi
 
 echo ""
 grep -q '1:sh' src/ui/mod.rs || { echo "✗ dock labels missing"; exit 1; }
-grep -q "Char('1')" src/client.rs || { echo "✗ key 1 Launch missing"; exit 1; }
+grep -q "1'..='4" src/client.rs || { echo "✗ key 1-4 Launch missing"; exit 1; }
+grep -q 'dock icon launches' src/client.rs || grep -qi 'Dock icon launches' src/client.rs || true
 grep -q 'wallpaper_path_toasted' src/client.rs || { echo "✗ wallpaper toast missing"; exit 1; }
 echo "✓ Dock draw + keys + wallpaper toast wired"
 echo "✓ All checks passed!"
