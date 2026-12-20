@@ -157,6 +157,10 @@ async fn main() -> Result<()> {
         Some("plugin-load") => {
             plugin_load_command(args).await?
         }
+        #[cfg(feature = "wasm-plugins")]
+        Some("plugin-load-wasm") => {
+            plugin_load_wasm_command(args).await?
+        }
         #[cfg(feature = "web")]
         Some("web-inject") => {
             web_inject_command(args).await?
@@ -1137,6 +1141,104 @@ async fn plugin_load_command(args: Vec<String>) -> Result<()> {
         println!("{}", result);
     }
 
+    Ok(())
+}
+
+#[cfg(feature = "wasm-plugins")]
+async fn plugin_load_wasm_command(args: Vec<String>) -> Result<()> {
+    use wasmtime::*;
+    
+    if args.len() < 3 {
+        eprintln!("usage: desktop-tui plugin-load-wasm <file.wasm>");
+        std::process::exit(2);
+    }
+
+    let wasm_path = &args[2];
+    
+    let engine = Engine::default();
+    let linker = Linker::new(&engine);
+    
+    let module = match Module::from_file(&engine, wasm_path) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("error: failed to load wasm module {}: {}", wasm_path, e);
+            std::process::exit(1);
+        }
+    };
+    
+    let mut store = Store::new(&engine, ());
+    let instance = match linker.instantiate(&mut store, &module) {
+        Ok(i) => i,
+        Err(e) => {
+            eprintln!("error: failed to instantiate wasm module: {}", e);
+            std::process::exit(1);
+        }
+    };
+    
+    // Get memory export
+    let memory = match instance.get_memory(&mut store, "memory") {
+        Some(mem) => mem,
+        None => {
+            eprintln!("error: wasm module does not export 'memory'");
+            std::process::exit(1);
+        }
+    };
+    
+    // Call dtui_plugin_hello to get pointer
+    let ptr_fn = match instance.get_typed_func::<(), i32>(&mut store, "dtui_plugin_hello") {
+        Ok(f) => f,
+        Err(_) => {
+            eprintln!("error: dtui_plugin_hello export not found");
+            std::process::exit(1);
+        }
+    };
+    
+    let ptr = match ptr_fn.call(&mut store, ()) {
+        Ok(p) => p as usize,
+        Err(e) => {
+            eprintln!("error: failed to call dtui_plugin_hello: {}", e);
+            std::process::exit(1);
+        }
+    };
+    
+    // Call dtui_plugin_hello_len to get length
+    let len_fn = match instance.get_typed_func::<(), i32>(&mut store, "dtui_plugin_hello_len") {
+        Ok(f) => f,
+        Err(_) => {
+            eprintln!("error: dtui_plugin_hello_len export not found");
+            std::process::exit(1);
+        }
+    };
+    
+    let len = match len_fn.call(&mut store, ()) {
+        Ok(l) => l as usize,
+        Err(e) => {
+            eprintln!("error: failed to call dtui_plugin_hello_len: {}", e);
+            std::process::exit(1);
+        }
+    };
+    
+    // Read string from wasm memory
+    let data = memory.data(&store);
+    if ptr + len > data.len() {
+        eprintln!("error: string pointer+length out of bounds");
+        std::process::exit(1);
+    }
+    
+    let result = match std::str::from_utf8(&data[ptr..ptr + len]) {
+        Ok(s) => s.to_string(),
+        Err(_) => {
+            eprintln!("error: wasm memory does not contain valid UTF-8");
+            std::process::exit(1);
+        }
+    };
+    
+    if !result.starts_with("plugin-abi-v0:") {
+        eprintln!("error: invalid ABI prefix: {}", result);
+        std::process::exit(1);
+    }
+    
+    println!("{}", result);
     Ok(())
 }
 

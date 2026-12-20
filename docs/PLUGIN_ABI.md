@@ -98,3 +98,13 @@ CLI: `desktop-tui plugin-load <path.so>`
 ## Example
 
 Build a cdylib that exports this symbol. See `examples/dtui_plugin_hello/`.
+
+## Dynamic WASM (`--features wasm-plugins`)
+
+`desktop-tui plugin-load-wasm <file.wasm>` loads a module exporting:
+
+- `memory`
+- `dtui_plugin_hello() -> i32` pointer into memory
+- `dtui_plugin_hello_len() -> i32`
+
+Host reads UTF-8 and prints it (expect `plugin-abi-v0:…` prefix).

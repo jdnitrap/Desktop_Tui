@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- WASM plugin toehold — `desktop-tui plugin-load-wasm <file.wasm>` loads and calls `dtui_plugin_hello` export (wasmtime, feature `wasm-plugins`); returns `plugin-abi-v0:wasm-hello`; lab test `plugin-wasm-ok.sh`
+
 - Remote stream compact format — `/ws/grid?format=compact` returns `{"w":id,"c":cols,"r":rows,"t":"<text>"}` payloads; `?hz=5` query param (default 200ms, 50ms floor); lab test `remote-stream-ok.sh`
 
 - Kitty graphics pane placement — `desktop-tui kitty-pane-test` emits Kitty APC with cell coordinates (C=col, R=row); `window_content_origin()` helper for title+content positioning; lab test `kitty-pane-ok.sh`
