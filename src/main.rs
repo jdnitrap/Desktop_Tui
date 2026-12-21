@@ -5,6 +5,7 @@ mod clipboard_history;
 mod copy_mode;
 mod config;
 mod daemon;
+mod gbm_probe;
 mod ipc;
 mod layouts;
 mod pty;
@@ -1223,6 +1224,7 @@ async fn plugin_run_command(args: Vec<String>) -> Result<()> {
 
 fn drm_embed_probe_command() -> Result<()> {
     use std::fs;
+    use std::os::unix::io::AsRawFd;
     use std::path::Path;
 
     let dri_path = Path::new("/dev/dri");
@@ -1246,12 +1248,21 @@ fn drm_embed_probe_command() -> Result<()> {
         println!("  {:?}", node);
     }
 
-    // Try to open first render node read-only
     let mut render_accessible = false;
+    let mut held_file: Option<fs::File> = None;
+
     if let Some(node) = render_nodes.first() {
-        match std::fs::OpenOptions::new().read(true).open(node) {
-            Ok(_) => {
+        // Try read-write first, fall back to read-only
+        let file_result = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(node)
+            .or_else(|_| fs::OpenOptions::new().read(true).open(node));
+
+        match file_result {
+            Ok(f) => {
                 render_accessible = true;
+                held_file = Some(f);
                 println!("render_node_opened: ok");
             }
             Err(e) => {
@@ -1268,6 +1279,24 @@ fn drm_embed_probe_command() -> Result<()> {
             "unavailable"
         }
     );
+
+    // Probe GBM if file is held (keep fd alive during probe)
+    let gbm_status = if let Some(ref file) = held_file {
+        gbm_probe::gbm::probe_gbm(file.as_raw_fd())
+    } else {
+        gbm_probe::gbm::probe_gbm(-1)
+    };
+    println!("gbm_status: {}", gbm_status.gbm_status);
+    if let Some(device) = gbm_status.gbm_device {
+        println!("gbm_device: {}", device);
+    }
+
+    // Probe EGL
+    let egl_status = gbm_probe::gbm::probe_egl();
+    println!("egl_status: {}", egl_status.egl_status);
+    if let Some(extensions) = egl_status.egl_extensions {
+        println!("egl_extensions_snip: {}", extensions);
+    }
 
     Ok(())
 }

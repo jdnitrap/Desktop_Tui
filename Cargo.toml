@@ -36,6 +36,7 @@ gpm = []
 web = ["dep:axum", "dep:tower-http", "dep:tower", "dep:futures-util", "dep:tokio-tungstenite"]
 wasm-plugins = ["dep:wasmtime"]
 wallpaper-png = ["dep:image"]
+gbm-probe = []
 
 [profile.dev]
 opt-level = 1
