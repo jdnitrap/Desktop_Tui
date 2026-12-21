@@ -33,6 +33,14 @@ pub struct App {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DesktopIcon {
+    pub name: String,
+    pub command: String,
+    #[serde(default)]
+    pub icon: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WindowRule {
     /// Substring match against command (case-sensitive)
     #[serde(default)]
@@ -76,6 +84,8 @@ pub struct Config {
     pub wallpaper_path: Option<String>,
     #[serde(default)]
     pub dock_icon_paths: Vec<String>,
+    #[serde(default)]
+    pub desktop_icons: Vec<DesktopIcon>,
 }
 
 fn default_hints() -> bool {
@@ -106,6 +116,7 @@ impl Default for Config {
             dock_icons: false,
             wallpaper_path: None,
             dock_icon_paths: Vec::new(),
+            desktop_icons: Vec::new(),
         }
     }
 }

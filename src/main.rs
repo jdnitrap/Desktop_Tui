@@ -5,6 +5,7 @@ mod clipboard_history;
 mod copy_mode;
 mod config;
 mod daemon;
+mod desktop_icons;
 mod gbm_probe;
 mod ipc;
 mod layouts;
@@ -158,6 +159,9 @@ async fn main() -> Result<()> {
         }
         Some("dock-png-test") => {
             dock_png_test_command(args)?;
+        }
+        Some("desktop-icons-test") => {
+            desktop_icons_test_command()?;
         }
         Some("drm-probe") => {
             drm_probe_command()?;
@@ -983,14 +987,38 @@ fn pty_gfx_test_command() -> Result<()> {
     let kitty_blob = b"\x1b_Ga=T,f=100,s=2,v=2,m=0;AAA=\x1b\\";
     let (col, row) = crate::vt_graphics::window_content_origin(0, 1, 1);
     let seq = crate::vt_graphics::emit_graphics_with_cup(col, row, kitty_blob);
-    
+
     std::io::stdout().write_all(&seq)?;
     std::io::stdout().flush()?;
-    
+
     Ok(())
 }
 
+fn desktop_icons_test_command() -> Result<()> {
+    let config = config::Config::load().unwrap_or_default();
+    println!("Desktop icons count: {}", config.desktop_icons.len());
+    for (idx, icon) in config.desktop_icons.iter().enumerate() {
+        let icon_type = if icon.icon.is_some() { "image" } else { "text" };
+        println!("  [{}] {} (command={}, icon_type={})", idx, icon.name, icon.command, icon_type);
+    }
 
+    let cells = crate::desktop_icons::layout_icons(
+        ratatui::prelude::Rect {
+            x: 0,
+            y: 0,
+            width: 80,
+            height: 24,
+        },
+        &config.desktop_icons,
+    );
+
+    println!("Grid cells:");
+    for cell in cells {
+        println!("  Cell {} at ({},{}), size {}x{}", cell.idx, cell.x, cell.y, cell.width, cell.height);
+    }
+
+    Ok(())
+}
 
 #[cfg(feature = "web")]
 async fn web_command(args: Vec<String>) -> Result<()> {

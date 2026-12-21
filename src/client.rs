@@ -60,6 +60,8 @@ pub struct Client {
     wallpaper_png_placed: bool,
     dock_png_placed: bool,
     dock_icon_paths: Vec<String>,
+    desktop_icons: Vec<crate::config::DesktopIcon>,
+    desktop_icons_png_placed: bool,
     #[cfg(feature = "gpm")]
     gpm: crate::input::GpmMouse,
 }
@@ -217,6 +219,7 @@ impl Client {
         let dock_icons = config.dock_icons;
         let dock_icon_paths = config.dock_icon_paths.clone().into_iter().take(4).collect::<Vec<_>>();
         let wallpaper_path = config.wallpaper_path.clone();
+        let desktop_icons = config.desktop_icons.clone().into_iter().take(12).collect::<Vec<_>>();
 
         // Tell the daemon the pane content size so bash gets a correct winsize.
         if let Ok((cols, rows)) = crossterm::terminal::size() {
@@ -281,6 +284,8 @@ impl Client {
             wallpaper_png_placed: false,
             dock_png_placed: false,
             dock_icon_paths,
+            desktop_icons,
+            desktop_icons_png_placed: false,
             #[cfg(feature = "gpm")]
             gpm,
         })
@@ -432,6 +437,56 @@ impl Client {
                         }
                     }
                     self.dock_png_placed = true;
+                }
+            }
+
+            // Place desktop icon PNGs once per session (feature gated)
+            #[cfg(feature = "wallpaper-png")]
+            if !self.desktop_icons_png_placed && !self.desktop_icons.is_empty() {
+                if let Ok((cols, rows)) = crossterm::terminal::size() {
+                    let (ws_y, ws_h, _) = crate::wm::workspace_chrome(
+                        cols,
+                        rows,
+                        self.hints_enabled,
+                        &self.hints_position,
+                    );
+                    let workspace_area = ratatui::prelude::Rect {
+                        x: 0,
+                        y: ws_y,
+                        width: cols,
+                        height: ws_h,
+                    };
+                    let cells = crate::desktop_icons::layout_icons(workspace_area, &self.desktop_icons);
+                    let mut placed_count = 0;
+                    for (cell_idx, cell) in cells.iter().enumerate() {
+                        if cell_idx < self.desktop_icons.len() {
+                            if let Some(ref path) = self.desktop_icons[cell_idx].icon {
+                                if let Some((width, height, rgb_data)) =
+                                    crate::wallpaper::decode_png_wallpaper(path, 16, 16)
+                                {
+                                    let seq = crate::wallpaper::kitty_place_png_at(
+                                        cell.x,
+                                        cell.y,
+                                        &rgb_data,
+                                        width,
+                                        height,
+                                    );
+                                    let _ = std::io::Write::write_all(&mut std::io::stdout(), &seq);
+                                    let _ = std::io::stdout().flush();
+                                    placed_count += 1;
+                                }
+                            }
+                        }
+                    }
+                    if placed_count > 0 {
+                        if let Ok(mut n) = self.notification.lock() {
+                            *n = Some(crate::ui::Notification::new(format!(
+                                "Desktop icons PNG: placed {}",
+                                placed_count
+                            )));
+                        }
+                    }
+                    self.desktop_icons_png_placed = true;
                 }
             }
 
@@ -2324,6 +2379,50 @@ impl Client {
             }
         }
 
+        // Check for desktop icon clicks: only when active workspace has zero tiled windows
+        if matches!(
+            mouse.kind,
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)
+        ) && rows >= 3 && mouse.row > 0 && mouse.row + 1 < rows && !self.desktop_icons.is_empty()
+        {
+            let state = self.state.lock().unwrap();
+            if let Some(workspace) = state.workspaces.get(state.active_workspace) {
+                let tiled_count = workspace.windows.iter().filter(|w| !w.is_floating).count();
+                if tiled_count == 0 {
+                    let (ws_y, ws_h, _) = crate::wm::workspace_chrome(cols, rows, self.hints_enabled, &self.hints_position);
+                    let workspace_area = Rect {
+                        x: 0,
+                        y: ws_y,
+                        width: cols,
+                        height: ws_h,
+                    };
+
+                    let cells = crate::desktop_icons::layout_icons(workspace_area, &self.desktop_icons);
+                    if let Some(icon_idx) = crate::desktop_icons::hit_test(&cells, mouse.column, mouse.row) {
+                        if icon_idx < self.desktop_icons.len() {
+                            let icon = &self.desktop_icons[icon_idx];
+                            let config = crate::config::Config::load().unwrap_or_default();
+                            let matched_rule = crate::config::match_rule(&config.rules, &icon.name, &icon.command);
+                            let (workspace, title) = matched_rule
+                                .map(|rule| (rule.workspace, rule.title.clone()))
+                                .unwrap_or((None, None));
+
+                            let msg = ClientMessage::Launch {
+                                command: icon.command.clone(),
+                                args: vec![],
+                                workspace,
+                                title,
+                            };
+                            let mut json = serde_json::to_string(&msg)?;
+                            json.push('\n');
+                            self.tx.send(json.into_bytes())?;
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+        }
+
         let (button, kind) = match mouse.kind {
             crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left) => (0, "Down"),
             crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Right) => (2, "Down"),
@@ -2442,7 +2541,10 @@ impl Client {
 
             let n = tiled_windows.len();
             if n == 0 {
-                // No tiled windows, draw nothing
+                // No tiled windows, draw desktop icons if available
+                if !self.desktop_icons.is_empty() {
+                    crate::desktop_icons::draw_desktop_icons(f, workspace_area, &self.desktop_icons, theme);
+                }
             } else if self.focus_mode {
                 // In focus mode, draw only the focused tiled window
                 let window = tiled_windows
