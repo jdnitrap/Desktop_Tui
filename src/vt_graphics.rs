@@ -68,6 +68,73 @@ pub fn scan_graphics(bytes: &[u8]) -> Vec<GraphicsKind> {
 
     kinds
 }
+/// Extract the first complete graphics sequence (Kitty APC or Sixel DCS) from bytes.
+/// Returns (GraphicsKind, complete_sequence_bytes) or None if no complete sequence found.
+pub fn extract_graphics_sequence(bytes: &[u8]) -> Option<(GraphicsKind, Vec<u8>)> {
+    let mut i = 0;
+    while i < bytes.len() {
+        // Check for Kitty APC: ESC _ G ... ST (ST = ESC \ or BEL)
+        if i + 2 < bytes.len() && bytes[i] == 0x1b && bytes[i + 1] == b'_' && bytes[i + 2] == b'G' {
+            let start = i;
+            i += 3;
+            while i < bytes.len() {
+                if bytes[i] == 0x07 {
+                    i += 1;
+                    return Some((GraphicsKind::Kitty, bytes[start..i].to_vec()));
+                }
+                if i + 1 < bytes.len() && bytes[i] == 0x1b && bytes[i + 1] == b'\\' {
+                    i += 2;
+                    return Some((GraphicsKind::Kitty, bytes[start..i].to_vec()));
+                }
+                i += 1;
+            }
+        }
+        // Check for Sixel DCS: ESC P ... q ... ST (ST = ESC \)
+        else if i + 1 < bytes.len() && bytes[i] == 0x1b && bytes[i + 1] == b'P' {
+            let start = i;
+            let mut j = i + 2;
+            let mut found_q = false;
+            // Look ahead for 'q' to confirm it's Sixel
+            while j < bytes.len() && j < i + 20 {
+                if bytes[j] == b'q' {
+                    found_q = true;
+                    break;
+                }
+                if bytes[j] == 0x1b || bytes[j] == 0x07 {
+                    break;
+                }
+                j += 1;
+            }
+            if found_q {
+                i = j + 1;
+                // Skip to the end of sequence: look for ESC \
+                while i < bytes.len() {
+                    if i + 1 < bytes.len() && bytes[i] == 0x1b && bytes[i + 1] == b'\\' {
+                        i += 2;
+                        return Some((GraphicsKind::Sixel, bytes[start..i].to_vec()));
+                    }
+                    i += 1;
+                }
+            } else {
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+/// Emit graphics sequence with CUP (cursor movement) to position it at col, row.
+pub fn emit_graphics_with_cup(col: u16, row: u16, graphics_seq: &[u8]) -> Vec<u8> {
+    let mut result = Vec::new();
+    // CUP (Cursor Position): ESC [ row ; col H
+    let cup = format!("\x1b[{};{}H", row + 1, col + 1); // 1-indexed ANSI
+    result.extend_from_slice(cup.as_bytes());
+    // Append the graphics sequence
+    result.extend_from_slice(graphics_seq);
+    result
+}
 
 #[cfg(test)]
 mod kitty_graphics_tests {
@@ -202,6 +269,35 @@ mod kitty_graphics_tests {
                 panic!("Payload should be valid base64");
             }
         }
+    }
+
+    #[test]
+    fn test_extract_kitty_sequence() {
+        let kitty_seq = b"hello\x1b_Ga=T,f=100,s=1,v=1,m=0;AAAA\x1b\\world";
+        let result = extract_graphics_sequence(kitty_seq);
+        assert!(result.is_some());
+        let (kind, seq) = result.unwrap();
+        assert_eq!(kind, GraphicsKind::Kitty);
+        assert_eq!(seq, b"\x1b_Ga=T,f=100,s=1,v=1,m=0;AAAA\x1b\\");
+    }
+
+    #[test]
+    fn test_extract_sixel_sequence() {
+        let sixel_seq = b"hello\x1bPq\"1;1;1;1#0;2;0;0;0#0~~~\x1b\\world";
+        let result = extract_graphics_sequence(sixel_seq);
+        assert!(result.is_some());
+        let (kind, seq) = result.unwrap();
+        assert_eq!(kind, GraphicsKind::Sixel);
+        assert_eq!(seq, b"\x1bPq\"1;1;1;1#0;2;0;0;0#0~~~\x1b\\");
+    }
+
+    #[test]
+    fn test_emit_graphics_with_cup() {
+        let graphics = b"\x1b_Ga=T,f=100,s=1,v=1;AAAA\x1b\\";
+        let result = emit_graphics_with_cup(10, 5, graphics);
+        let result_str = String::from_utf8_lossy(&result);
+        assert!(result_str.contains("\x1b[6;11H"), "Expected 1-indexed CUP");
+        assert!(result_str.contains("Ga=T"));
     }
 }
 
@@ -393,7 +489,7 @@ pub fn kitty_place_rgb_at(col: u16, row: u16) -> Vec<u8> {
 pub fn sixel_place_rgb_at(col: u16, row: u16) -> Vec<u8> {
     // Minimal Sixel graphics command for a 2×2 red pixel block.
     // Format: ESC P <params> q <sixel-data> ESC \
-    // Kept as a fixed stub so sixel-pane-ok lab stays stable; sized RGB uses
+    // Kept as a fixed placeholder sequence so sixel-pane-ok lab stays stable; sized RGB uses
     // `sixel_place_rgb_sized`.
 
     let mut seq = Vec::new();

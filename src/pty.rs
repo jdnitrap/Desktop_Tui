@@ -15,6 +15,7 @@ pub struct PtyPane {
     width: u16,
     height: u16,
     pub graphics_detected: Arc<Mutex<bool>>,
+    pub graphics_payload: Arc<Mutex<Option<Vec<u8>>>>, // Last complete graphics sequence
 }
 
 impl PtyPane {
@@ -74,6 +75,8 @@ impl PtyPane {
 
         let graphics_detected = Arc::new(Mutex::new(false));
         let graphics_detected_clone = graphics_detected.clone();
+        let graphics_payload = Arc::new(Mutex::new(None));
+        let graphics_payload_clone = graphics_payload.clone();
 
         // Blocking PTY reads must not run on the tokio worker threads — that
         // starves accept/IPC (symptoms: `ps` hangs after `launch`).
@@ -90,6 +93,12 @@ impl PtyPane {
                         if !graphics.is_empty() {
                             if let Ok(mut detected) = graphics_detected_clone.lock() {
                                 *detected = true;
+                            }
+                            // Extract the graphics payload from this chunk
+                            if let Some((_kind, payload)) = crate::vt_graphics::extract_graphics_sequence(&buf[..n]) {
+                                if let Ok(mut payload_slot) = graphics_payload_clone.lock() {
+                                    *payload_slot = Some(payload);
+                                }
                             }
                         }
                         if let Ok(mut term) = terminal_clone.lock() {
@@ -124,6 +133,7 @@ impl PtyPane {
             width: cols,
             height: rows,
             graphics_detected,
+            graphics_payload,
         })
     }
 
@@ -223,6 +233,10 @@ impl PtyPane {
                 .join("\n")
         })
     }
+    pub fn last_graphics_payload(&self) -> Option<Vec<u8>> {
+        self.graphics_payload.lock().ok().and_then(|p| p.clone())
+    }
+
 
     pub fn take_osc_clipboard(&self) -> Option<String> {
         self.terminal.lock().ok().and_then(|t| t.take_clipboard())

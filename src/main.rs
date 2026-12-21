@@ -149,6 +149,9 @@ async fn main() -> Result<()> {
         Some("sixel-pane-test") => {
             sixel_pane_test_command().await?;
         }
+        Some("pty-gfx-test") => {
+            pty_gfx_test_command()?;
+        }
         Some("png-wall-test") => {
             png_wall_test_command(args)?;
         }
@@ -967,6 +970,22 @@ fn dock_png_test_command(args: Vec<String>) -> Result<()> {
     let seq = crate::wallpaper::kitty_place_png_at(17, 1, &rgb, w, h);
     std::io::stdout().write_all(&seq)?;
     std::io::stdout().flush()?;
+    Ok(())
+}
+
+fn pty_gfx_test_command() -> Result<()> {
+    // Generate a tiny Kitty graphics sequence and emit it with CUP positioning
+    // This tests that emit_graphics_with_cup correctly places real graphics sequences
+    use std::io::Write;
+
+    // Create a tiny Kitty graphics blob
+    let kitty_blob = b"\x1b_Ga=T,f=100,s=2,v=2,m=0;AAA=\x1b\\";
+    let (col, row) = crate::vt_graphics::window_content_origin(0, 1, 1);
+    let seq = crate::vt_graphics::emit_graphics_with_cup(col, row, kitty_blob);
+    
+    std::io::stdout().write_all(&seq)?;
+    std::io::stdout().flush()?;
+    
     Ok(())
 }
 

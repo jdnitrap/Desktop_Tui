@@ -512,10 +512,21 @@ impl Client {
         if let Some(workspace) = state.workspaces.get(state.active_workspace) {
             if let Some(focused_window) = workspace.windows.iter().find(|w| w.focused) {
                 if focused_window.graphics_seen {
-                    if let Some(_grid) = &focused_window.grid {
-                        let win_x = 0u16;
-                        let win_y = 1u16;
-                        let (col, row) = crate::vt_graphics::window_content_origin(win_x, win_y, 1);
+                    let win_x = 0u16;
+                    let win_y = 1u16;
+                    let (col, row) = crate::vt_graphics::window_content_origin(win_x, win_y, 1);
+                    
+                    // Try to use captured graphics payload from PTY
+                    let mut emitted = false;
+                    if let Some(payload) = &focused_window.graphics_payload {
+                        let seq = crate::vt_graphics::emit_graphics_with_cup(col, row, payload);
+                        let _ = std::io::Write::write_all(&mut std::io::stdout(), &seq);
+                        let _ = std::io::stdout().flush();
+                        emitted = true;
+                    }
+                    
+                    // Fall back to minimal placeholder sequence if no captured graphics found
+                    if !emitted {
                         let seq = crate::vt_graphics::kitty_place_rgb_at(col, row);
                         let _ = std::io::Write::write_all(&mut std::io::stdout(), &seq);
                         let _ = std::io::stdout().flush();
@@ -532,15 +543,32 @@ impl Client {
                     let win_x = 0u16;
                     let win_y = 1u16;
                     let (col, row) = crate::vt_graphics::window_content_origin(win_x, win_y, 1);
-                    let seq = crate::vt_graphics::sixel_place_rgb_at(col, row);
-                    let _ = std::io::Write::write_all(&mut std::io::stdout(), &seq);
-                    let _ = std::io::stdout().flush();
+                    
+                    // Try to use captured Sixel graphics payload from PTY
+                    let mut emitted = false;
+                    if let Some(payload) = &focused_window.graphics_payload {
+                        // Check if this is actually a Sixel sequence
+                        if payload.len() > 2 && payload[0] == 0x1b && payload[1] == b'P' {
+                            let seq = crate::vt_graphics::emit_graphics_with_cup(col, row, payload);
+                            let _ = std::io::Write::write_all(&mut std::io::stdout(), &seq);
+                            let _ = std::io::stdout().flush();
+                            emitted = true;
+                        }
+                    }
+                    
+                    // Fall back to minimal placeholder sequence if no captured Sixel graphics found
+                    if !emitted {
+                        let seq = crate::vt_graphics::sixel_place_rgb_at(col, row);
+                        let _ = std::io::Write::write_all(&mut std::io::stdout(), &seq);
+                        let _ = std::io::stdout().flush();
+                    }
                 }
             }
         }
         Ok(())
     }
-    fn send_resize(&self, term_cols: u16, term_rows: u16) -> Result<()> {
+
+        fn send_resize(&self, term_cols: u16, term_rows: u16) -> Result<()> {
         let (cols, rows) = if self.focus_mode {
             // In focus mode, ignore hints and dock
             let content_height = term_rows.saturating_sub(1).max(1); // just status bar

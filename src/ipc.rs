@@ -115,6 +115,8 @@ pub struct WindowSnapshot {
     #[serde(default)]
     pub graphics_seen: bool,
     #[serde(default)]
+    pub graphics_payload: Option<Vec<u8>>,
+    #[serde(default)]
     pub is_gui: bool,
     #[serde(default)]
     pub float_ox: Option<i16>,
