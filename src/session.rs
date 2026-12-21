@@ -93,9 +93,57 @@ pub fn load_session() -> Result<SavedSession> {
     Ok(session)
 }
 
+pub fn spawn_argv_for_saved(command: &str) -> (String, Vec<String>) {
+    let trimmed = command.trim();
+
+    if trimmed.is_empty() {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
+        return (shell, Vec::new());
+    }
+
+    let parts: Vec<&str> = trimmed.split_whitespace().collect();
+    if parts.is_empty() {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
+        return (shell, Vec::new());
+    }
+
+    let program = parts[0].to_string();
+    let args: Vec<String> = parts.iter().skip(1).map(|s| s.to_string()).collect();
+
+    (program, args)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_spawn_argv_for_saved_single_token() {
+        let (program, args) = spawn_argv_for_saved("/bin/bash");
+        assert_eq!(program, "/bin/bash");
+        assert!(args.is_empty());
+    }
+
+    #[test]
+    fn test_spawn_argv_for_saved_with_args() {
+        let (program, args) = spawn_argv_for_saved("bash -l -i");
+        assert_eq!(program, "bash");
+        assert_eq!(args, vec!["-l", "-i"]);
+    }
+
+    #[test]
+    fn test_spawn_argv_for_saved_empty() {
+        let (program, args) = spawn_argv_for_saved("");
+        assert!(!program.is_empty());
+        assert!(args.is_empty());
+    }
+
+    #[test]
+    fn test_spawn_argv_for_saved_whitespace_only() {
+        let (program, args) = spawn_argv_for_saved("   ");
+        assert!(!program.is_empty());
+        assert!(args.is_empty());
+    }
 
     #[test]
     fn saved_window_cwd_round_trip() {

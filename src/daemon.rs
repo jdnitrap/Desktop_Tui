@@ -80,11 +80,10 @@ impl Daemon {
                         } else {
                             window.command.clone()
                         };
-                        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
-                        let args = vec!["-c".to_string(), cmd.clone()];
+                        let (program, args) = crate::session::spawn_argv_for_saved(&cmd);
                         let cwd_path = window.cwd.as_ref().map(std::path::Path::new);
                         let cwd = cwd_path.filter(|p| p.is_dir());
-                        wm.spawn_window_command_in(&window.title, &shell, &args, cwd).await.is_ok()
+                        wm.spawn_window_command_in(&window.title, &program, &args, cwd).await.is_ok()
                     };
                     
                     if spawn_ok {
@@ -114,16 +113,11 @@ impl Daemon {
 
         // Restore scratch pane if saved
         if let Some(scratch_window) = session.scratch {
-            let cmd = if scratch_window.command.is_empty() {
-                std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string())
-            } else {
-                scratch_window.command.clone()
-            };
-            let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
-            let args = vec!["-c".to_string(), cmd.clone()];
+            let cmd = scratch_window.command.clone();
+            let (program, args) = crate::session::spawn_argv_for_saved(&cmd);
             let cwd_path = scratch_window.cwd.as_ref().map(std::path::Path::new);
             let cwd = cwd_path.filter(|p| p.is_dir());
-            if let Ok(pty_pane) = PtyPane::new_with_command_in(&shell, &args, cwd).await {
+            if let Ok(pty_pane) = PtyPane::new_with_command_in(&program, &args, cwd).await {
                 let (cols, rows) = wm.last_size;
                 let mut pty = pty_pane;
                 let _ = pty.resize(cols, rows);
