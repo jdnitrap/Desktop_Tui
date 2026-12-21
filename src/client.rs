@@ -58,6 +58,8 @@ pub struct Client {
     wallpaper_path: Option<String>,
     wallpaper_path_toasted: bool,
     wallpaper_png_placed: bool,
+    dock_png_placed: bool,
+    dock_icon_paths: Vec<String>,
     #[cfg(feature = "gpm")]
     gpm: crate::input::GpmMouse,
 }
@@ -213,6 +215,7 @@ impl Client {
         // Load config to get hints settings for initial resize
         let config = crate::config::Config::load().unwrap_or_default();
         let dock_icons = config.dock_icons;
+        let dock_icon_paths = config.dock_icon_paths.clone().into_iter().take(4).collect::<Vec<_>>();
         let wallpaper_path = config.wallpaper_path.clone();
 
         // Tell the daemon the pane content size so bash gets a correct winsize.
@@ -276,6 +279,8 @@ impl Client {
             wallpaper_path,
             wallpaper_path_toasted: false,
             wallpaper_png_placed: false,
+            dock_png_placed: false,
+            dock_icon_paths,
             #[cfg(feature = "gpm")]
             gpm,
         })
@@ -387,6 +392,46 @@ impl Client {
                         }
                         self.wallpaper_png_placed = true;
                     }
+                }
+            }
+
+            // Decode and place dock PNG icons once per session
+            if !self.dock_png_placed && self.dock_icons && !self.dock_icon_paths.is_empty() {
+                if let Ok((cols, rows)) = crossterm::terminal::size() {
+                    let (ws_y, ws_h, _) = crate::wm::workspace_chrome(
+                        cols,
+                        rows,
+                        self.hints_enabled,
+                        &self.hints_position,
+                    );
+                    let dock_row = ws_y.saturating_add(ws_h);
+                    let mut placed_count = 0;
+                    for (i, path) in self.dock_icon_paths.iter().take(4).enumerate() {
+                        if let Some((width, height, rgb_data)) =
+                            crate::wallpaper::decode_png_wallpaper(path, 16, 16)
+                        {
+                            let col = 17u16 + (i as u16 * 7);
+                            let seq = crate::wallpaper::kitty_place_png_at(
+                                col, dock_row, &rgb_data, width, height,
+                            );
+                            let _ = std::io::Write::write_all(&mut std::io::stdout(), &seq);
+                            let _ = std::io::stdout().flush();
+                            placed_count += 1;
+                        }
+                    }
+                    if let Ok(mut n) = self.notification.lock() {
+                        if placed_count > 0 {
+                            *n = Some(crate::ui::Notification::new(format!(
+                                "Dock PNG: placed {}",
+                                placed_count
+                            )));
+                        } else {
+                            *n = Some(crate::ui::Notification::new(
+                                "Dock PNG: decode failed".to_string(),
+                            ));
+                        }
+                    }
+                    self.dock_png_placed = true;
                 }
             }
 

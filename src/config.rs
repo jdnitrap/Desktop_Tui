@@ -74,6 +74,8 @@ pub struct Config {
     pub dock_icons: bool,
     #[serde(default)]
     pub wallpaper_path: Option<String>,
+    #[serde(default)]
+    pub dock_icon_paths: Vec<String>,
 }
 
 fn default_hints() -> bool {
@@ -103,6 +105,7 @@ impl Default for Config {
             wallpaper: "none".to_string(),
             dock_icons: false,
             wallpaper_path: None,
+            dock_icon_paths: Vec::new(),
         }
     }
 }
