@@ -393,7 +393,8 @@ pub fn kitty_place_rgb_at(col: u16, row: u16) -> Vec<u8> {
 pub fn sixel_place_rgb_at(col: u16, row: u16) -> Vec<u8> {
     // Minimal Sixel graphics command for a 2×2 red pixel block.
     // Format: ESC P <params> q <sixel-data> ESC \
-    // We emit: cursor-to-position + sixel data
+    // Kept as a fixed stub so sixel-pane-ok lab stays stable; sized RGB uses
+    // `sixel_place_rgb_sized`.
 
     let mut seq = Vec::new();
 
@@ -407,4 +408,105 @@ pub fn sixel_place_rgb_at(col: u16, row: u16) -> Vec<u8> {
     seq.extend_from_slice(sixel.as_bytes());
 
     seq
+}
+
+/// Place arbitrary RGB8 pixels as Sixel at cell (col, row) — 0-indexed.
+/// `rgb_data` length must be `width * height * 3`.
+pub fn sixel_place_rgb_sized(
+    col: u16,
+    row: u16,
+    rgb_data: &[u8],
+    width: u32,
+    height: u32,
+) -> Vec<u8> {
+    let mut seq = Vec::new();
+
+    let cup = format!("\x1b[{};{}H", row + 1, col + 1);
+    seq.extend_from_slice(cup.as_bytes());
+
+    // ESC P q "Pan;Pad;Ph;Pv …
+    seq.extend_from_slice(b"\x1bPq");
+    seq.extend_from_slice(format!("\"1;1;{};{}", width, height).as_bytes());
+
+    let expected = (width as usize).saturating_mul(height as usize).saturating_mul(3);
+    if width == 0 || height == 0 || rgb_data.len() < expected {
+        seq.extend_from_slice(b"\x1b\\");
+        return seq;
+    }
+
+    // Build palette (cap 256)
+    let mut palette: Vec<(u8, u8, u8)> = Vec::new();
+    let mut index_of = std::collections::HashMap::<(u8, u8, u8), u8>::new();
+    let mut pixels: Vec<u8> = Vec::with_capacity((width * height) as usize);
+
+    for y in 0..height {
+        for x in 0..width {
+            let i = ((y * width + x) * 3) as usize;
+            let rgb = (rgb_data[i], rgb_data[i + 1], rgb_data[i + 2]);
+            let idx = if let Some(&n) = index_of.get(&rgb) {
+                n
+            } else if palette.len() < 256 {
+                let n = palette.len() as u8;
+                palette.push(rgb);
+                index_of.insert(rgb, n);
+                n
+            } else {
+                0
+            };
+            pixels.push(idx);
+        }
+    }
+
+    for (n, &(r, g, b)) in palette.iter().enumerate() {
+        let pr = (u32::from(r) * 100) / 255;
+        let pg = (u32::from(g) * 100) / 255;
+        let pb = (u32::from(b) * 100) / 255;
+        seq.extend_from_slice(format!("#{};2;{};{};{}", n, pr, pg, pb).as_bytes());
+    }
+
+    let bands = (height as usize + 5) / 6;
+    for band in 0..bands {
+        let y0 = band * 6;
+        for (color_idx, _) in palette.iter().enumerate() {
+            let color_idx = color_idx as u8;
+            seq.extend_from_slice(format!("#{}", color_idx).as_bytes());
+            for x in 0..width as usize {
+                let mut bits: u8 = 0;
+                for dy in 0..6usize {
+                    let y = y0 + dy;
+                    if y < height as usize {
+                        let p = pixels[y * width as usize + x];
+                        if p == color_idx {
+                            bits |= 1 << dy;
+                        }
+                    }
+                }
+                seq.push(bits + 63);
+            }
+            if (color_idx as usize) + 1 < palette.len() {
+                seq.push(b'$'); // CR — next color same band
+            }
+        }
+        seq.push(b'-'); // LF — next band
+    }
+
+    seq.extend_from_slice(b"\x1b\\");
+    seq
+}
+
+#[cfg(test)]
+mod sixel_sized_tests {
+    use super::*;
+
+    #[test]
+    fn test_sixel_place_rgb_sized_2x2_red() {
+        let rgb = vec![255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0];
+        let seq = sixel_place_rgb_sized(0, 1, &rgb, 2, 2);
+        assert!(seq.windows(2).any(|w| w == [0x1b, b'P']));
+        assert!(seq.contains(&b'q'));
+        assert!(seq.windows(2).any(|w| w == [0x1b, b'\\']));
+        let s = String::from_utf8_lossy(&seq);
+        assert!(s.contains("2;100;0;0") || s.contains("#0;2;100;0;0"));
+        assert!(s.contains("\x1b[2;1H")); // row 1 → 2, col 0 → 1
+    }
 }

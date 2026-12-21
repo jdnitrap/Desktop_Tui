@@ -354,15 +354,27 @@ impl Client {
                     if path.ends_with(".png") || path.ends_with(".PNG") {
                         match crate::wallpaper::decode_png_wallpaper(path, 80, 24) {
                             Some((width, height, rgb_data)) => {
-                                let seq = crate::wallpaper::kitty_place_png_at(
-                                    0, 1, &rgb_data, width, height,
-                                );
+                                let use_sixel = std::env::var("DTUI_SIXEL")
+                                    .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                                    .unwrap_or(false);
+                                let seq = if use_sixel {
+                                    crate::vt_graphics::sixel_place_rgb_sized(
+                                        0, 1, &rgb_data, width, height,
+                                    )
+                                } else {
+                                    crate::wallpaper::kitty_place_png_at(
+                                        0, 1, &rgb_data, width, height,
+                                    )
+                                };
                                 let _ = std::io::Write::write_all(&mut std::io::stdout(), &seq);
                                 let _ = std::io::stdout().flush();
                                 if let Ok(mut n) = self.notification.lock() {
-                                    *n = Some(crate::ui::Notification::new(
-                                        "PNG wallpaper: placed".to_string(),
-                                    ));
+                                    let msg = if use_sixel {
+                                        "PNG wallpaper: sixel placed"
+                                    } else {
+                                        "PNG wallpaper: placed"
+                                    };
+                                    *n = Some(crate::ui::Notification::new(msg.to_string()));
                                 }
                             }
                             None => {

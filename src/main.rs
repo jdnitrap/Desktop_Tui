@@ -887,12 +887,24 @@ async fn sixel_pane_test_command() -> Result<()> {
 }
 
 fn png_wall_test_command(args: Vec<String>) -> Result<()> {
-    // Usage: desktop-tui png-wall-test [path.png]
-    // Decodes PNG (or a generated 2×2 red fallback) and writes Kitty place bytes to stdout.
+    // Usage: desktop-tui png-wall-test [--sixel] [path.png]
+    // Decodes PNG (or a generated 2×2 red fallback) and writes Kitty or Sixel place bytes.
     use std::io::Write;
 
-    let path = if args.len() >= 3 {
-        args[2].clone()
+    let mut use_sixel = std::env::var("DTUI_SIXEL")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let mut path_arg: Option<String> = None;
+    for a in args.iter().skip(2) {
+        if a == "--sixel" {
+            use_sixel = true;
+        } else if !a.starts_with('-') {
+            path_arg = Some(a.clone());
+        }
+    }
+
+    let path = if let Some(p) = path_arg {
+        p
     } else {
         let p = std::env::temp_dir().join("dtui_png_wall_test.png");
         #[cfg(feature = "wallpaper-png")]
@@ -912,7 +924,11 @@ fn png_wall_test_command(args: Vec<String>) -> Result<()> {
 
     let (w, h, rgb) = crate::wallpaper::decode_png_wallpaper(&path, 80, 24)
         .ok_or_else(|| anyhow::anyhow!("decode_png_wallpaper failed for {path}"))?;
-    let seq = crate::wallpaper::kitty_place_png_at(0, 1, &rgb, w, h);
+    let seq = if use_sixel {
+        crate::vt_graphics::sixel_place_rgb_sized(0, 1, &rgb, w, h)
+    } else {
+        crate::wallpaper::kitty_place_png_at(0, 1, &rgb, w, h)
+    };
     std::io::stdout().write_all(&seq)?;
     std::io::stdout().flush()?;
     Ok(())
