@@ -1,6 +1,6 @@
 # Desktop_TUI — Feature Status
 
-Honest overview as of tip **`38a3e40`** (0.2.0 docs cut).  
+Honest overview as of tip **`8011353`** (0.2.0 docs cut).  
 See `README.md`, `docs/LAYOUTS.md`, `docs/PLUGIN_ABI.md`, `CHANGELOG.md`.
 
 **Platform:** Linux TTY desktop shell **aimed at NixOS** (flake, NixOS/HM modules, generation probes). Core daemon/PTY/tiling runs on generic Linux.
