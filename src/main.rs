@@ -1432,17 +1432,19 @@ async fn plugin_load_command(args: Vec<String>) -> Result<()> {
 #[cfg(feature = "wasm-plugins")]
 async fn plugin_load_wasm_command(args: Vec<String>) -> Result<()> {
     use wasmtime::*;
-    
+
     if args.len() < 3 {
         eprintln!("usage: desktop-tui plugin-load-wasm <file.wasm>");
         std::process::exit(2);
     }
 
     let wasm_path = &args[2];
-    
+
     let engine = Engine::default();
-    let linker = Linker::new(&engine);
-    
+    let mut linker = Linker::new(&engine);
+
+    linker.func_wrap("env", "dtui_host_abi_version", || -> i32 { 1 }).expect("failed to wrap host function");
+
     let module = match Module::from_file(&engine, wasm_path) {
         Ok(m) => m,
         Err(e) => {
@@ -1450,7 +1452,7 @@ async fn plugin_load_wasm_command(args: Vec<String>) -> Result<()> {
             std::process::exit(1);
         }
     };
-    
+
     let mut store = Store::new(&engine, ());
     let instance = match linker.instantiate(&mut store, &module) {
         Ok(i) => i,
@@ -1543,6 +1545,25 @@ async fn plugin_load_wasm_command(args: Vec<String>) -> Result<()> {
     };
 
     println!("add={}", sum);
+
+    // Call dtui_plugin_host_abi (requires WASM with import and export)
+    let host_abi_fn = match instance.get_typed_func::<(), i32>(&mut store, "dtui_plugin_host_abi") {
+        Ok(f) => f,
+        Err(_) => {
+            eprintln!("error: dtui_plugin_host_abi export not found");
+            std::process::exit(1);
+        }
+    };
+
+    let host_abi = match host_abi_fn.call(&mut store, ()) {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("error: failed to call dtui_plugin_host_abi: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    println!("host_abi={}", host_abi);
     Ok(())
 }
 

@@ -17,3 +17,12 @@ pub extern "C" fn dtui_plugin_hello_len() -> usize {
 pub extern "C" fn dtui_plugin_add(a: i32, b: i32) -> i32 {
     a + b
 }
+
+extern "C" {
+    fn dtui_host_abi_version() -> i32;
+}
+
+#[no_mangle]
+pub extern "C" fn dtui_plugin_host_abi() -> i32 {
+    unsafe { dtui_host_abi_version() }
+}
