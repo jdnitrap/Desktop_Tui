@@ -154,6 +154,19 @@ async fn index_handler() -> impl IntoResponse {
 }
 
 async fn grid_handler(Query(params): Query<GridQuery>) -> impl IntoResponse {
+    if params.format.as_deref() == Some("rgba") {
+        let id = params.window_id.as_deref().filter(|s| !s.is_empty());
+        return match get_daemon_rgba(id).await {
+            Ok(v) => (StatusCode::OK, Json(v)).into_response(),
+            Err(e) if id.is_some() && e.to_string() == "window not found" => {
+                (StatusCode::NOT_FOUND, Json(json!({"error": "window not found"}))).into_response()
+            }
+            Err(_) => {
+                (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "daemon not running"})))
+                    .into_response()
+            }
+        };
+    }
     match params.window_id {
         Some(window_id) => match get_daemon_grid_by_id(&window_id).await {
             Ok(grid_json) => (StatusCode::OK, Json(grid_json)).into_response(),
@@ -354,6 +367,28 @@ async fn handle_ws_grid_connection(socket: WebSocket, query: GridQuery) {
     loop {
         interval.tick().await;
 
+        if format == "rgba" {
+            let id = window_id.as_deref().filter(|s| !s.is_empty());
+            let msg = match get_daemon_rgba(id).await {
+                Ok(v) => v.to_string(),
+                Err(e) => {
+                    let err = if e.to_string() == "window not found" {
+                        "window not found"
+                    } else {
+                        "daemon not running"
+                    };
+                    let _ = sender.send(axum::extract::ws::Message::Text(
+                        json!({"error": err}).to_string()
+                    )).await;
+                    break;
+                }
+            };
+            if sender.send(axum::extract::ws::Message::Text(msg)).await.is_err() {
+                break;
+            }
+            continue;
+        }
+
         let grid_json = match window_id {
             Some(ref id) if !id.is_empty() => {
                 match get_daemon_grid_by_id(id).await {
@@ -537,6 +572,70 @@ async fn get_daemon_grid_by_id(target_window_id: &str) -> Result<serde_json::Val
     anyhow::bail!("window not found");
 }
 
+/// Night theme bg (`#0a0a0a`) used for windows without a cell grid.
+const RGBA_FALLBACK_BG: u32 = 0x0a0a0a;
+
+/// Pack a cell grid into row-major RGBA8: each cell → one pixel = cell **background** RGB, A=255.
+/// Cells missing from a short row (or rows missing from the grid) use `RGBA_FALLBACK_BG`.
+fn pack_cells_rgba(rows: &[Vec<crate::terminal::Cell>], cols: usize, height: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(cols * height * 4);
+    for y in 0..height {
+        for x in 0..cols {
+            let bg = rows
+                .get(y)
+                .and_then(|r| r.get(x))
+                .map(|c| c.style.background)
+                .unwrap_or(RGBA_FALLBACK_BG);
+            out.extend_from_slice(&[(bg >> 16) as u8, (bg >> 8) as u8, bg as u8, 255]);
+        }
+    }
+    out
+}
+
+fn rgba_frame_json(window: &ipc::WindowSnapshot) -> serde_json::Value {
+    use base64::Engine;
+    let (cols, rows, bytes) = match &window.grid {
+        Some(grid) => (grid.width, grid.height, pack_cells_rgba(&grid.rows, grid.width, grid.height)),
+        None => (80usize, 24usize, pack_cells_rgba(&[], 80, 24)),
+    };
+    json!({
+        "window_id": window.id,
+        "cols": cols,
+        "rows": rows,
+        "format": "rgba",
+        "rgba_b64": base64::engine::general_purpose::STANDARD.encode(&bytes),
+    })
+}
+
+/// RGBA frame for `window_id`, or the focused window of the active workspace when `None`.
+async fn get_daemon_rgba(window_id: Option<&str>) -> Result<serde_json::Value> {
+    let state = get_daemon_state().await?;
+    let window = match window_id {
+        Some(id) => state
+            .workspaces
+            .iter()
+            .flat_map(|ws| ws.windows.iter())
+            .find(|w| w.id == id),
+        None => state.workspaces.get(state.active_workspace).and_then(|ws| {
+            ws.windows.iter().find(|w| w.focused).or_else(|| ws.windows.first())
+        }),
+    };
+    match window {
+        Some(w) => Ok(rgba_frame_json(w)),
+        None if window_id.is_some() => anyhow::bail!("window not found"),
+        None => {
+            use base64::Engine;
+            Ok(json!({
+                "window_id": "",
+                "cols": 80,
+                "rows": 24,
+                "format": "rgba",
+                "rgba_b64": base64::engine::general_purpose::STANDARD.encode(pack_cells_rgba(&[], 80, 24)),
+            }))
+        }
+    }
+}
+
 fn compact_grid_json(grid: &serde_json::Value) -> String {
     let window_id = grid.get("window_id").and_then(|v| v.as_str()).unwrap_or("");
     let cols = grid.get("cols").and_then(|v| v.as_u64()).unwrap_or(80) as u16;
@@ -579,6 +678,24 @@ mod tests {
 
         let query_with_param: GridQuery = serde_json::from_str(r#"{"window_id":"abc123"}"#).unwrap();
         assert_eq!(query_with_param.window_id, Some("abc123".to_string()));
+    }
+
+    #[test]
+    fn test_pack_cells_rgba_shape_and_bg_rule() {
+        use crate::terminal::{Cell, CellStyle};
+        let mk = |bg: u32| Cell { c: 'x', style: CellStyle { background: bg, ..CellStyle::default() } };
+        // 3x2 grid, second row short by one cell → fallback bg.
+        let rows = vec![
+            vec![mk(0x112233), mk(0x445566), mk(0x778899)],
+            vec![mk(0xaabbcc), mk(0xddeeff)],
+        ];
+        let bytes = pack_cells_rgba(&rows, 3, 2);
+        assert_eq!(bytes.len(), 3 * 2 * 4);
+        assert_eq!(&bytes[0..4], &[0x11, 0x22, 0x33, 255]);
+        assert_eq!(&bytes[8..12], &[0x77, 0x88, 0x99, 255]);
+        assert_eq!(&bytes[12..16], &[0xaa, 0xbb, 0xcc, 255]);
+        assert_eq!(&bytes[20..24], &[0x0a, 0x0a, 0x0a, 255]);
+        assert_eq!(pack_cells_rgba(&[], 4, 3).len(), 48);
     }
 
     #[test]
