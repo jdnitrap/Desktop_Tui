@@ -12,3 +12,8 @@ pub extern "C" fn dtui_plugin_hello() -> *const u8 {
 pub extern "C" fn dtui_plugin_hello_len() -> usize {
     HELLO_STR.len()
 }
+
+#[no_mangle]
+pub extern "C" fn dtui_plugin_add(a: i32, b: i32) -> i32 {
+    a + b
+}

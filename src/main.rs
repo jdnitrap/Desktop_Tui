@@ -1472,8 +1472,27 @@ async fn plugin_load_wasm_command(args: Vec<String>) -> Result<()> {
         eprintln!("error: invalid ABI prefix: {}", result);
         std::process::exit(1);
     }
-    
+
     println!("{}", result);
+
+    // Call dtui_plugin_add(2, 3)
+    let add_fn = match instance.get_typed_func::<(i32, i32), i32>(&mut store, "dtui_plugin_add") {
+        Ok(f) => f,
+        Err(_) => {
+            eprintln!("error: dtui_plugin_add export not found");
+            std::process::exit(1);
+        }
+    };
+
+    let sum = match add_fn.call(&mut store, (2, 3)) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("error: failed to call dtui_plugin_add: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    println!("add={}", sum);
     Ok(())
 }
 
