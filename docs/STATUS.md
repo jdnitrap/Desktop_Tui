@@ -1,6 +1,6 @@
 # Desktop_TUI — Feature Status
 
-Honest overview as of tip **`52c8de8`** (0.2.0 docs cut).  
+Honest overview as of tip **`38a3e40`** (0.2.0 docs cut).  
 See `README.md`, `docs/LAYOUTS.md`, `docs/PLUGIN_ABI.md`, `CHANGELOG.md`.
 
 **Platform:** Linux TTY desktop shell **aimed at NixOS** (flake, NixOS/HM modules, generation probes). Core daemon/PTY/tiling runs on generic Linux.
@@ -38,7 +38,7 @@ See `README.md`, `docs/LAYOUTS.md`, `docs/PLUGIN_ABI.md`, `CHANGELOG.md`.
 - Web (feature): `/health`, `/api/state`, HTML, **`/ws`** control, **`/api/grid`** (+ `?window_id=`), **`/ws/grid`** push, optional **Bearer / `?token=`** auth (no full remote PTY attach)
 
 ### Labs (selected)
-`SMOKE_IPC_OK`, `LAYOUT_FILE_OK`, `FLOAT_*`, `RESTORE_*`, `RULES_OK`, `GUI_NEST_OK`, `IMAGES_OK`, `PLUGIN_OK`, `PLUGIN_HOST_OK`, `PLUGIN_HELLO_OK`, `WEB_OK`, `WEB_INPUT_OK`, `WEB_GRID_OK`, `WEB_GRID2_OK`, `WEB_GRID_WS_OK`, `WEB_AUTH_OK`, `GRAPHICS_DRAW_OK`, `GUI_EMBED_OK`, `GRIM_OK`, `FLOAT_RESIZE_OK`, `MULTI_EDGE_OK`, `SESSION_GUI_OK`, `SCRATCH_SESSION_OK`, `SESSION_LS_OK`, `FOCUS_MODE_OK`, `CHANGELOG_STATUS_OK`, `OVERVIEW_OK`, `RUNNER_OK`, `GRAPHICS_BLIT_OK`, `REMOTE_ATTACH_OK`, `PLUGIN_DYN_OK`, `REBUILD_PRIV_OK`, `DRM_SPIKE_OK`, `CANDY_OK`, `KITTY_PANE_OK`, `REMOTE_STREAM_OK`, `PLUGIN_WASM_OK`, `REBUILD_SWITCH_OK`, `DRM_EMBED_OK`, `CANDY2_OK`, `SIXEL_PANE_OK`, `PNG_WALL_OK`, `WALL_SIXEL_OK`, `DOCK_PNG_OK`, `PTY_GFX_OK`, `GBM_PROBE_OK`, `DESKTOP_ICONS_OK`, `SESSION_RESURRECT_OK`, `REBUILD_PANEL_OK`, `RELEASE_02_OK`, `NIXOS_DOCS_OK`, `LAYOUT_DEPTH_OK`, `COPY_POLISH_OK`, …
+`SMOKE_IPC_OK`, `LAYOUT_FILE_OK`, `FLOAT_*`, `RESTORE_*`, `RULES_OK`, `GUI_NEST_OK`, `IMAGES_OK`, `PLUGIN_OK`, `PLUGIN_HOST_OK`, `PLUGIN_HELLO_OK`, `WEB_OK`, `WEB_INPUT_OK`, `WEB_GRID_OK`, `WEB_GRID2_OK`, `WEB_GRID_WS_OK`, `WEB_AUTH_OK`, `GRAPHICS_DRAW_OK`, `GUI_EMBED_OK`, `GRIM_OK`, `FLOAT_RESIZE_OK`, `MULTI_EDGE_OK`, `SESSION_GUI_OK`, `SCRATCH_SESSION_OK`, `SESSION_LS_OK`, `FOCUS_MODE_OK`, `CHANGELOG_STATUS_OK`, `OVERVIEW_OK`, `RUNNER_OK`, `GRAPHICS_BLIT_OK`, `REMOTE_ATTACH_OK`, `PLUGIN_DYN_OK`, `REBUILD_PRIV_OK`, `DRM_SPIKE_OK`, `CANDY_OK`, `KITTY_PANE_OK`, `REMOTE_STREAM_OK`, `PLUGIN_WASM_OK`, `REBUILD_SWITCH_OK`, `DRM_EMBED_OK`, `CANDY2_OK`, `SIXEL_PANE_OK`, `PNG_WALL_OK`, `WALL_SIXEL_OK`, `DOCK_PNG_OK`, `PTY_GFX_OK`, `GBM_PROBE_OK`, `DESKTOP_ICONS_OK`, `SESSION_RESURRECT_OK`, `WEB_RGBA_OK`, `REBUILD_PANEL_OK`, `RELEASE_02_OK`, `NIXOS_DOCS_OK`, `LAYOUT_DEPTH_OK`, `COPY_POLISH_OK`, …
 
 ---
 
@@ -50,7 +50,7 @@ See `README.md`, `docs/LAYOUTS.md`, `docs/PLUGIN_ABI.md`, `CHANGELOG.md`.
 | Float / tiles | Toggle, hit-test, keyboard ratio, **float drag** + **tile-edge drag** + **float edge resize** + **multi-divider** | Free-form float size beyond edges still limited |
 | Graphics | Detect + halfblock + Kitty/Sixel place + PNG wallpaper place | Full in-pane compositor / GBM-EGL |
 | GUI | cage/labwc + grim; **`drm-probe`** spike | Full DRM/KMS embed still deferred; GBM/EGL **probe** toehold (`gbm-probe`) |
-| Web | State + WS + grid + **compact `/ws/grid?format=compact`** (~200ms) | Full RGBA framebuffer stream still deferred |
+| Web | State + WS + grid + **compact `/ws/grid?format=compact`** (~200ms) | Cell-grid RGBA stream (`format=rgba`); full GUI framebuffer still deferred |
 | gpm | `--features gpm` `/dev/gpmdata` | Needs `gpm -R` |
 | Session | Titles/cwd/float/`is_gui`/scratch/layout/ratio; restore spawns saved argv+cwd | PID reattach still deferred |
 | NixOS rebuild | Generations panel (↑↓ select), copy rebuild command via OSC52 | Does not run privileged `nixos-rebuild switch` |
