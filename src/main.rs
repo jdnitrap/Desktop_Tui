@@ -61,6 +61,9 @@ async fn main() -> Result<()> {
         Some("ps") => {
             ps_command().await?;
         }
+        Some("clients") => {
+            clients_command().await?;
+        }
         Some("dump-grid") => {
             dump_grid_command().await?;
         }
@@ -344,6 +347,53 @@ async fn kill_command() -> Result<()> {
 
     println!("Daemon killed");
     Ok(())
+}
+
+async fn clients_command() -> Result<()> {
+    let socket_path = daemon::socket_path()?;
+
+    if !socket_path.exists() {
+        eprintln!("Daemon not running");
+        std::process::exit(1);
+    }
+
+    let socket = match UnixStream::connect(&socket_path).await {
+        Ok(s) => s,
+        Err(_) => {
+            eprintln!("Could not connect to daemon");
+            std::process::exit(1);
+        }
+    };
+
+    let (reader, mut writer) = socket.into_split();
+    let mut reader = BufReader::new(reader);
+
+    let mut line = String::new();
+    reader.read_line(&mut line).await?; // Attached
+
+    let msg = ipc::ClientMessage::QueryClients;
+    let mut json = serde_json::to_string(&msg)?;
+    json.push('\n');
+    writer.write_all(json.as_bytes()).await?;
+    writer.flush().await?;
+
+    line.clear();
+    reader.read_line(&mut line).await?;
+
+    if let Ok(ipc::DaemonMessage::ClientsResponse(entries)) = serde_json::from_str::<ipc::DaemonMessage>(&line) {
+        if entries.is_empty() {
+            println!("No clients connected");
+        } else {
+            for entry in entries {
+                let pid_str = entry.pid.map(|p| p.to_string()).unwrap_or_else(|| "none".to_string());
+                println!("id={} pid={}", entry.id, pid_str);
+            }
+        }
+        Ok(())
+    } else {
+        eprintln!("Invalid response from daemon");
+        std::process::exit(1);
+    }
 }
 
 async fn launch_command(cmd_args: Vec<String>) -> Result<()> {

@@ -44,6 +44,7 @@ pub enum ClientMessage {
         title: Option<String>,
     },
     QueryPs,
+    QueryClients,
     Resize { cols: u16, rows: u16 },
     DumpGrid,
     /// Ask the daemon for a StateUpdate (UI clients). CLI tools skip this.
@@ -92,6 +93,13 @@ pub enum ClientMessage {
         #[serde(default)]
         workspace: Option<usize>,
     },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClientEntry {
+    pub id: u64,
+    pub pid: Option<u32>,
+    pub started_at_secs: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -162,6 +170,7 @@ pub enum DaemonMessage {
     StateUpdate(DaemonState),
     Attached,
     PsResponse(Vec<PsEntry>),
+    ClientsResponse(Vec<ClientEntry>),
     Error(String),
     GridDump(Vec<GridCell>),
     Clipboard { text: String },

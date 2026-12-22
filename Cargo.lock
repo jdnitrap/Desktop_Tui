@@ -606,6 +606,7 @@ dependencies = [
  "futures-util",
  "fuzzy-matcher",
  "image",
+ "libc",
  "libloading",
  "portable-pty",
  "ratatui",

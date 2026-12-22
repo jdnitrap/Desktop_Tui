@@ -12,11 +12,43 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Mutex;
 use std::time::Duration;
+use std::time::SystemTime;
+use std::os::unix::io::AsRawFd;
+
+#[derive(Clone, Debug)]
+pub struct ClientInfo {
+    pub id: u64,
+    pub pid: Option<u32>,
+    pub started_at: SystemTime,
+}
+
+fn get_peer_pid(socket: &UnixStream) -> Option<u32> {
+    unsafe {
+        let mut ucred: libc::ucred = std::mem::zeroed();
+        let mut ucred_len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+
+        let ret = libc::getsockopt(
+            socket.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            &mut ucred as *mut _ as *mut libc::c_void,
+            &mut ucred_len,
+        );
+
+        if ret == 0 {
+            Some(ucred.pid as u32)
+        } else {
+            None
+        }
+    }
+}
 
 pub struct Daemon {
     wm: Arc<Mutex<WindowManager>>,
     theme: Arc<Mutex<ThemeMode>>,
     listener: UnixListener,
+    clients: Arc<Mutex<Vec<ClientInfo>>>,
+    next_client_id: Arc<Mutex<u64>>,
 }
 
 impl Daemon {
@@ -164,6 +196,8 @@ impl Daemon {
             wm: Arc::new(Mutex::new(wm)),
             theme: Arc::new(Mutex::new(theme)),
             listener,
+            clients: Arc::new(Mutex::new(Vec::new())),
+            next_client_id: Arc::new(Mutex::new(1)),
         })
     }
 
@@ -279,12 +313,40 @@ impl Daemon {
                 accept = self.listener.accept() => {
                     match accept {
                         Ok((socket, _)) => {
+                            let peer_pid = get_peer_pid(&socket);
+
                             let wm = self.wm.clone();
                             let theme = self.theme.clone();
                             let shutdown_tx = shutdown_tx.clone();
                             let notify_tx = notify_tx.clone();
+                            let clients = self.clients.clone();
+                            let next_client_id = self.next_client_id.clone();
+
                             tokio::spawn(async move {
-                                let _ = handle_client(socket, wm, theme, shutdown_tx, notify_tx).await;
+                                let client_id = {
+                                    let mut id = next_client_id.lock().await;
+                                    let cid = *id;
+                                    *id += 1;
+                                    cid
+                                };
+
+                                let client_info = ClientInfo {
+                                    id: client_id,
+                                    pid: peer_pid,
+                                    started_at: SystemTime::now(),
+                                };
+
+                                {
+                                    let mut c = clients.lock().await;
+                                    c.push(client_info.clone());
+                                }
+
+                                let result = handle_client(socket, wm, theme, shutdown_tx, notify_tx, clients.clone()).await;
+
+                                {
+                                    let mut c = clients.lock().await;
+                                    c.retain(|cl| cl.id != client_id);
+                                }
                             });
                         }
                         Err(e) => {
@@ -321,6 +383,7 @@ async fn handle_client(
     theme: Arc<Mutex<ThemeMode>>,
     shutdown_tx: tokio::sync::watch::Sender<bool>,
     notify_tx: tokio::sync::broadcast::Sender<String>,
+    clients: Arc<Mutex<Vec<ClientInfo>>>,
 ) -> Result<()> {
     let (reader, writer) = socket.into_split();
     let mut reader = BufReader::new(reader);
@@ -846,6 +909,25 @@ async fn handle_client(
                                 ClientMessage::QueryPs => {
                                     let entries = make_ps_response(&wm).await;
                                     write_daemon_msg(&mut writer, &DaemonMessage::PsResponse(entries))
+                                        .await?;
+                                    continue;
+                                }
+                                ClientMessage::QueryClients => {
+                                    use crate::ipc::ClientEntry;
+                                    let c = clients.lock().await;
+                                    let entries: Vec<ClientEntry> = c.iter().map(|info| {
+                                        let secs = info.started_at
+                                            .duration_since(SystemTime::UNIX_EPOCH)
+                                            .map(|d| d.as_secs())
+                                            .unwrap_or(0);
+                                        ClientEntry {
+                                            id: info.id,
+                                            pid: info.pid,
+                                            started_at_secs: secs,
+                                        }
+                                    }).collect();
+                                    drop(c);
+                                    write_daemon_msg(&mut writer, &DaemonMessage::ClientsResponse(entries))
                                         .await?;
                                     continue;
                                 }
