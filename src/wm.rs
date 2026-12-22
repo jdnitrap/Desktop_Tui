@@ -970,6 +970,65 @@ pub fn point_in_rect(col: u16, row: u16, x: u16, y: u16, w: u16, h: u16) -> bool
     col >= x && col < x.saturating_add(w) && row >= y && row < y.saturating_add(h)
 }
 
+pub fn apply_float_edge_resize(
+    curr_w: u16,
+    curr_h: u16,
+    curr_ox: Option<i16>,
+    curr_oy: Option<i16>,
+    edge: FloatEdge,
+    dx: i16,
+    dy: i16,
+    min_w: u16,
+    min_h: u16,
+    ws_w: u16,
+    ws_h: u16,
+) -> (u16, u16, Option<i16>, Option<i16>) {
+    match edge {
+        FloatEdge::N => {
+            let new_h = (curr_h as i16 - dy).max(min_h as i16) as u16;
+            let oy_delta = (curr_h as i16 - new_h as i16);
+            (curr_w, new_h, curr_ox, curr_oy.map(|v| v + oy_delta as i16).or(Some(oy_delta as i16)))
+        }
+        FloatEdge::S => {
+            let new_h = ((curr_h as i16 + dy).max(min_h as i16) as u16).min(ws_h);
+            (curr_w, new_h, curr_ox, curr_oy)
+        }
+        FloatEdge::E => {
+            let new_w = ((curr_w as i16 + dx).max(min_w as i16) as u16).min(ws_w);
+            (new_w, curr_h, curr_ox, curr_oy)
+        }
+        FloatEdge::W => {
+            let new_w = (curr_w as i16 - dx).max(min_w as i16) as u16;
+            let ox_delta = (curr_w as i16 - new_w as i16);
+            (new_w, curr_h, curr_ox.map(|v| v + ox_delta as i16).or(Some(ox_delta as i16)), curr_oy)
+        }
+        FloatEdge::NE => {
+            let new_w = ((curr_w as i16 + dx).max(min_w as i16) as u16).min(ws_w);
+            let new_h = (curr_h as i16 - dy).max(min_h as i16) as u16;
+            let oy_delta = (curr_h as i16 - new_h as i16);
+            (new_w, new_h, curr_ox, curr_oy.map(|v| v + oy_delta as i16).or(Some(oy_delta as i16)))
+        }
+        FloatEdge::NW => {
+            let new_w = (curr_w as i16 - dx).max(min_w as i16) as u16;
+            let new_h = (curr_h as i16 - dy).max(min_h as i16) as u16;
+            let ox_delta = (curr_w as i16 - new_w as i16);
+            let oy_delta = (curr_h as i16 - new_h as i16);
+            (new_w, new_h, curr_ox.map(|v| v + ox_delta as i16).or(Some(ox_delta as i16)), curr_oy.map(|v| v + oy_delta as i16).or(Some(oy_delta as i16)))
+        }
+        FloatEdge::SE => {
+            let new_w = ((curr_w as i16 + dx).max(min_w as i16) as u16).min(ws_w);
+            let new_h = ((curr_h as i16 + dy).max(min_h as i16) as u16).min(ws_h);
+            (new_w, new_h, curr_ox, curr_oy)
+        }
+        FloatEdge::SW => {
+            let new_w = (curr_w as i16 - dx).max(min_w as i16) as u16;
+            let new_h = ((curr_h as i16 + dy).max(min_h as i16) as u16).min(ws_h);
+            let ox_delta = (curr_w as i16 - new_w as i16);
+            (new_w, new_h, curr_ox.map(|v| v + ox_delta as i16).or(Some(ox_delta as i16)), curr_oy)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1189,5 +1248,96 @@ mod tests {
         // Edge case: very small terminal
         let focus_height_small: u16 = 3u16.saturating_sub(1).max(1);
         assert_eq!(focus_height_small, 2);
+    }
+
+    #[test]
+    fn test_detect_float_edge_corner_all() {
+        // Window at x=50, y=5, w=30, h=10
+        // Corners: (50,5) NW, (79,5) NE, (50,14) SW, (79,14) SE
+
+        let (x, y, w, h) = (50u16, 5u16, 30u16, 10u16);
+
+        // SE corner - bottom-right
+        assert_eq!(detect_float_edge(x + w - 1, y + h - 1, x, y, w, h), Some(FloatEdge::SE));
+
+        // SW corner - bottom-left
+        assert_eq!(detect_float_edge(x, y + h - 1, x, y, w, h), Some(FloatEdge::SW));
+
+        // NE corner - top-right
+        assert_eq!(detect_float_edge(x + w - 1, y, x, y, w, h), Some(FloatEdge::NE));
+
+        // NW corner - top-left
+        assert_eq!(detect_float_edge(x, y, x, y, w, h), Some(FloatEdge::NW));
+    }
+
+    #[test]
+    fn test_corner_resize_se_increases_both() {
+        // SE corner drag: dx=+10, dy=+5 should increase both width and height
+        let (curr_w, curr_h) = (40u16, 11u16);
+        let (new_w, new_h, _, _) = apply_float_edge_resize(curr_w, curr_h, None, None, FloatEdge::SE, 10, 5, 20, 5, 80, 22);
+
+        assert!(new_w > curr_w, "SE drag must increase width");
+        assert!(new_h > curr_h, "SE drag must increase height");
+    }
+
+    #[test]
+    fn test_corner_resize_nw_decreases_both() {
+        // NW corner drag: dx=+10, dy=+5 should decrease both width and height
+        let (curr_w, curr_h) = (50u16, 16u16);
+        let (new_w, new_h, _, _) = apply_float_edge_resize(curr_w, curr_h, None, None, FloatEdge::NW, 10, 5, 20, 5, 80, 22);
+
+        assert!(new_w < curr_w, "NW drag must decrease width");
+        assert!(new_h < curr_h, "NW drag must decrease height");
+    }
+
+    #[test]
+    fn test_corner_resize_min_size_enforcement() {
+        // Aggressive drag should not go below min size 20x5
+        let (curr_w, curr_h) = (30u16, 10u16);
+        let min_w = 20u16;
+        let min_h = 5u16;
+
+        // Try to drag NW aggressively
+        let (new_w, new_h, _, _) = apply_float_edge_resize(curr_w, curr_h, None, None, FloatEdge::NW, 100, 100, min_w, min_h, 80, 22);
+
+        assert!(new_w >= min_w, "Width {} should not go below min {}", new_w, min_w);
+        assert!(new_h >= min_h, "Height {} should not go below min {}", new_h, min_h);
+    }
+
+    #[test]
+    fn test_corner_resize_all_corners() {
+        let curr_w = 40u16;
+        let curr_h = 15u16;
+
+        // SE: both increase
+        let (w_se, h_se, _, _) = apply_float_edge_resize(curr_w, curr_h, None, None, FloatEdge::SE, 5, 3, 20, 5, 80, 22);
+        assert!(w_se > curr_w && h_se > curr_h, "SE should increase both");
+
+        // SW: width decreases, height increases
+        let (w_sw, h_sw, _, _) = apply_float_edge_resize(curr_w, curr_h, None, None, FloatEdge::SW, 5, 3, 20, 5, 80, 22);
+        assert!(w_sw < curr_w && h_sw > curr_h, "SW should decrease w, increase h");
+
+        // NE: width increases, height decreases
+        let (w_ne, h_ne, _, _) = apply_float_edge_resize(curr_w, curr_h, None, None, FloatEdge::NE, 5, 3, 20, 5, 80, 22);
+        assert!(w_ne > curr_w && h_ne < curr_h, "NE should increase w, decrease h");
+
+        // NW: both decrease
+        let (w_nw, h_nw, _, _) = apply_float_edge_resize(curr_w, curr_h, None, None, FloatEdge::NW, 5, 3, 20, 5, 80, 22);
+        assert!(w_nw < curr_w && h_nw < curr_h, "NW should decrease both");
+    }
+
+    #[test]
+    fn test_corner_resize_clamp_to_workspace() {
+        // Test that resize is clamped to workspace bounds
+        let curr_w = 70u16;
+        let curr_h = 20u16;
+        let ws_w = 80u16;
+        let ws_h = 22u16;
+
+        // SE drag trying to exceed workspace
+        let (new_w, new_h, _, _) = apply_float_edge_resize(curr_w, curr_h, None, None, FloatEdge::SE, 50, 50, 20, 5, ws_w, ws_h);
+
+        assert!(new_w <= ws_w, "Width {} should not exceed workspace {}", new_w, ws_w);
+        assert!(new_h <= ws_h, "Height {} should not exceed workspace {}", new_h, ws_h);
     }
 }

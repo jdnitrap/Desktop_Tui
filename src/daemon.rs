@@ -701,50 +701,10 @@ async fn handle_client(
                                                     let min_h: u16 = 5;
                                                     let (curr_x, curr_y, curr_w, curr_h) = crate::wm::float_rect_for_window(window, ws_x, ws_y, ws_w, ws_h);
 
-                                                    let (new_w, new_h, new_ox, new_oy) = match edge {
-                                                        crate::wm::FloatEdge::N => {
-                                                            let new_h = (curr_h as i16 - dy).max(min_h as i16) as u16;
-                                                            let oy_delta = (curr_h as i16 - new_h as i16);
-                                                            (curr_w, new_h, window.float_ox, window.float_oy.map(|v| v + oy_delta as i16).or(Some(oy_delta as i16)))
-                                                        }
-                                                        crate::wm::FloatEdge::S => {
-                                                            let new_h = ((curr_h as i16 + dy).max(min_h as i16) as u16).min(ws_h);
-                                                            (curr_w, new_h, window.float_ox, window.float_oy)
-                                                        }
-                                                        crate::wm::FloatEdge::E => {
-                                                            let new_w = ((curr_w as i16 + dx).max(min_w as i16) as u16).min(ws_w);
-                                                            (new_w, curr_h, window.float_ox, window.float_oy)
-                                                        }
-                                                        crate::wm::FloatEdge::W => {
-                                                            let new_w = (curr_w as i16 - dx).max(min_w as i16) as u16;
-                                                            let ox_delta = (curr_w as i16 - new_w as i16);
-                                                            (new_w, curr_h, window.float_ox.map(|v| v + ox_delta as i16).or(Some(ox_delta as i16)), window.float_oy)
-                                                        }
-                                                        crate::wm::FloatEdge::NE => {
-                                                            let new_w = ((curr_w as i16 + dx).max(min_w as i16) as u16).min(ws_w);
-                                                            let new_h = (curr_h as i16 - dy).max(min_h as i16) as u16;
-                                                            let oy_delta = (curr_h as i16 - new_h as i16);
-                                                            (new_w, new_h, window.float_ox, window.float_oy.map(|v| v + oy_delta as i16).or(Some(oy_delta as i16)))
-                                                        }
-                                                        crate::wm::FloatEdge::NW => {
-                                                            let new_w = (curr_w as i16 - dx).max(min_w as i16) as u16;
-                                                            let new_h = (curr_h as i16 - dy).max(min_h as i16) as u16;
-                                                            let ox_delta = (curr_w as i16 - new_w as i16);
-                                                            let oy_delta = (curr_h as i16 - new_h as i16);
-                                                            (new_w, new_h, window.float_ox.map(|v| v + ox_delta as i16).or(Some(ox_delta as i16)), window.float_oy.map(|v| v + oy_delta as i16).or(Some(oy_delta as i16)))
-                                                        }
-                                                        crate::wm::FloatEdge::SE => {
-                                                            let new_w = ((curr_w as i16 + dx).max(min_w as i16) as u16).min(ws_w);
-                                                            let new_h = ((curr_h as i16 + dy).max(min_h as i16) as u16).min(ws_h);
-                                                            (new_w, new_h, window.float_ox, window.float_oy)
-                                                        }
-                                                        crate::wm::FloatEdge::SW => {
-                                                            let new_w = (curr_w as i16 - dx).max(min_w as i16) as u16;
-                                                            let new_h = ((curr_h as i16 + dy).max(min_h as i16) as u16).min(ws_h);
-                                                            let ox_delta = (curr_w as i16 - new_w as i16);
-                                                            (new_w, new_h, window.float_ox.map(|v| v + ox_delta as i16).or(Some(ox_delta as i16)), window.float_oy)
-                                                        }
-                                                    };
+                                                    let (new_w, new_h, new_ox, new_oy) = crate::wm::apply_float_edge_resize(
+                                                        curr_w, curr_h, window.float_ox, window.float_oy,
+                                                        edge, dx, dy, min_w, min_h, ws_w, ws_h
+                                                    );
                                                     window.float_w = Some(new_w);
                                                     window.float_h = Some(new_h);
                                                     window.float_ox = new_ox;
