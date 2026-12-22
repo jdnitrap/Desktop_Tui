@@ -3,9 +3,18 @@ pub mod gbm {
     use std::ffi::CStr;
     use libloading::{Library, Symbol};
 
+    #[repr(C)]
+    union GbmBoHandle {
+        ptr: *mut std::ffi::c_void,
+        s32: i32,
+        u32: u32,
+    }
+
     pub struct GbmStatus {
         pub gbm_status: String,
         pub gbm_device: Option<String>,
+        pub gbm_bo_status: String,
+        pub gbm_bo: Option<String>,
     }
 
     pub struct EglStatus {
@@ -15,13 +24,17 @@ pub mod gbm {
 
     pub fn probe_gbm(render_fd: i32) -> GbmStatus {
         match unsafe { probe_gbm_impl(render_fd) } {
-            Ok(device_ptr) => GbmStatus {
+            Ok((device_ptr, bo_status, bo_info)) => GbmStatus {
                 gbm_status: "ok".to_string(),
                 gbm_device: Some(format!("0x{:x}", device_ptr)),
+                gbm_bo_status: bo_status,
+                gbm_bo: bo_info,
             },
             Err(e) => GbmStatus {
                 gbm_status: format!("unavailable: {}", e),
                 gbm_device: None,
+                gbm_bo_status: "unavailable: device creation failed".to_string(),
+                gbm_bo: None,
             },
         }
     }
@@ -46,13 +59,19 @@ pub mod gbm {
         }
     }
 
-    unsafe fn probe_gbm_impl(render_fd: i32) -> Result<usize, String> {
+    unsafe fn probe_gbm_impl(render_fd: i32) -> Result<(usize, String, Option<String>), String> {
         let lib = Library::new("libgbm.so.1")
             .or_else(|_| Library::new("libgbm.so"))
             .map_err(|e| format!("dlopen failed: {}", e))?;
 
         type GbmCreateDeviceFn = unsafe extern "C" fn(i32) -> *mut std::ffi::c_void;
         type GbmDeviceDestroyFn = unsafe extern "C" fn(*mut std::ffi::c_void);
+        type GbmBoCreateFn = unsafe extern "C" fn(*mut std::ffi::c_void, u32, u32, u32, u32) -> *mut std::ffi::c_void;
+        type GbmBoDestroyFn = unsafe extern "C" fn(*mut std::ffi::c_void);
+        type GbmBoGetWidthFn = unsafe extern "C" fn(*mut std::ffi::c_void) -> u32;
+        type GbmBoGetHeightFn = unsafe extern "C" fn(*mut std::ffi::c_void) -> u32;
+        type GbmBoGetStrideFn = unsafe extern "C" fn(*mut std::ffi::c_void) -> u32;
+        type GbmBoGetHandleFn = unsafe extern "C" fn(*mut std::ffi::c_void) -> GbmBoHandle;
 
         let gbm_create_device: Symbol<GbmCreateDeviceFn> = lib
             .get(b"gbm_create_device")
@@ -62,15 +81,63 @@ pub mod gbm {
             .get(b"gbm_device_destroy")
             .map_err(|e| format!("gbm_device_destroy not found: {}", e))?;
 
+        let gbm_bo_create: Symbol<GbmBoCreateFn> = lib
+            .get(b"gbm_bo_create")
+            .map_err(|e| format!("gbm_bo_create not found: {}", e))?;
+
+        let gbm_bo_destroy: Symbol<GbmBoDestroyFn> = lib
+            .get(b"gbm_bo_destroy")
+            .map_err(|e| format!("gbm_bo_destroy not found: {}", e))?;
+
+        let gbm_bo_get_width: Symbol<GbmBoGetWidthFn> = lib
+            .get(b"gbm_bo_get_width")
+            .map_err(|e| format!("gbm_bo_get_width not found: {}", e))?;
+
+        let gbm_bo_get_height: Symbol<GbmBoGetHeightFn> = lib
+            .get(b"gbm_bo_get_height")
+            .map_err(|e| format!("gbm_bo_get_height not found: {}", e))?;
+
+        let gbm_bo_get_stride: Symbol<GbmBoGetStrideFn> = lib
+            .get(b"gbm_bo_get_stride")
+            .map_err(|e| format!("gbm_bo_get_stride not found: {}", e))?;
+
+        let gbm_bo_get_handle: Symbol<GbmBoGetHandleFn> = lib
+            .get(b"gbm_bo_get_handle")
+            .map_err(|e| format!("gbm_bo_get_handle not found: {}", e))?;
+
         let device = gbm_create_device(render_fd);
         if device.is_null() {
             return Err("gbm_create_device returned null".to_string());
         }
 
         let device_ptr = device as usize;
+
+        const GBM_FORMAT_XRGB8888: u32 = 0x34325258;
+        const GBM_BO_USE_RENDERING: u32 = 1 << 2;
+
+        let bo = gbm_bo_create(device, 64, 64, GBM_FORMAT_XRGB8888, GBM_BO_USE_RENDERING);
+
+        let (bo_status, bo_info) = if bo.is_null() {
+            (
+                "unavailable: gbm_bo_create returned null".to_string(),
+                None,
+            )
+        } else {
+            let width = gbm_bo_get_width(bo);
+            let height = gbm_bo_get_height(bo);
+            let stride = gbm_bo_get_stride(bo);
+            let handle_union = gbm_bo_get_handle(bo);
+            let handle = unsafe { handle_union.u32 };
+            gbm_bo_destroy(bo);
+            (
+                "ok".to_string(),
+                Some(format!("{}x{} stride={} handle={}", width, height, stride, handle)),
+            )
+        };
+
         gbm_device_destroy(device);
 
-        Ok(device_ptr)
+        Ok((device_ptr, bo_status, bo_info))
     }
 
     unsafe fn probe_egl_impl() -> Result<String, String> {
@@ -133,6 +200,8 @@ pub mod gbm {
     pub struct GbmStatus {
         pub gbm_status: String,
         pub gbm_device: Option<String>,
+        pub gbm_bo_status: String,
+        pub gbm_bo: Option<String>,
     }
 
     pub struct EglStatus {
@@ -144,6 +213,8 @@ pub mod gbm {
         GbmStatus {
             gbm_status: "feature_disabled".to_string(),
             gbm_device: None,
+            gbm_bo_status: "feature_disabled".to_string(),
+            gbm_bo: None,
         }
     }
 

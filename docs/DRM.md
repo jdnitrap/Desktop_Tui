@@ -29,11 +29,12 @@ Output: JSON-like text lines + overall `drm_status: available|unavailable`
 
 1. **Render-node read-only probe** (toehold): `desktop-tui drm-embed-probe` lists `/dev/dri/renderD*`, opens read-only. Status: `embed_status=not_implemented`. ✓ Shipped.
 2. **GBM/EGL probe toehold** (toehold): `cargo run --features gbm-probe -- drm-embed-probe` probes GBM/EGL availability without modeset. Reports `gbm_status` and `egl_status`. ✓ Shipped.
-3. **GBM/EGL framebuffer** (future): allocate GPU surface via GBM, render GUI app to it.
-4. **Vulkan direct render** (future): Vulkan-based render target.
-5. **TTY cell mapping** (future): convert framebuffer pixels to TTY cells + colors (sixel/kitty or dithered ANSI).
+3. **GBM BO create toehold** (toehold): allocate 64×64 GBM buffer object, report geometry and handle, destroy. Reports `gbm_bo_status` and `gbm_bo: WxH stride=... handle=...`. ✓ Shipped.
+4. **GBM/EGL framebuffer** (future): allocate GPU surface via GBM, render GUI app to it.
+5. **Vulkan direct render** (future): Vulkan-based render target.
+6. **TTY cell mapping** (future): convert framebuffer pixels to TTY cells + colors (sixel/kitty or dithered ANSI).
 
-**Current status:** Steps 1–2 (probe toeholds) complete. No modeset, no KMS, no seat access.
+**Current status:** Steps 1–3 (probe toeholds + BO create) complete. No modeset, no KMS, no seat access.
 
 ## Next Steps (Future)
 

@@ -1318,6 +1318,10 @@ fn drm_embed_probe_command() -> Result<()> {
     if let Some(device) = gbm_status.gbm_device {
         println!("gbm_device: {}", device);
     }
+    println!("gbm_bo_status: {}", gbm_status.gbm_bo_status);
+    if let Some(bo) = gbm_status.gbm_bo {
+        println!("gbm_bo: {}", bo);
+    }
 
     // Probe EGL
     let egl_status = gbm_probe::gbm::probe_egl();
