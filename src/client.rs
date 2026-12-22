@@ -660,26 +660,7 @@ impl Client {
                 use crossterm::event::KeyCode;
                 match key.code {
                     KeyCode::Char('y') | KeyCode::Char('Y') if self.rebuild_priv_pending => {
-                        let rebuild_cmd = crate::sys::get_rebuild_command();
-                        
-                        // Check for dry-run mode
-                        if std::env::var("DTUI_REBUILD_DRY_RUN").is_ok() {
-                            let _ = std::process::Command::new("pkexec").arg("true").spawn();
-                            if let Ok(mut n) = self.notification.lock() {
-                                *n = Some(crate::ui::Notification::new("Dry-run privileged rebuild".to_string()));
-                            }
-                        } else {
-                            // Run actual rebuild command with pkexec
-                            let _ = std::process::Command::new("pkexec")
-                                .arg("sh")
-                                .arg("-c")
-                                .arg(&rebuild_cmd)
-                                .spawn();
-                            if let Ok(mut n) = self.notification.lock() {
-                                *n = Some(crate::ui::Notification::new("Privileged rebuild initiated".to_string()));
-                            }
-                        }
-                        self.rebuild_priv_pending = false;
+                        self.confirm_privileged_rebuild();
                     }
                     KeyCode::Char('n') | KeyCode::Char('N') if self.rebuild_priv_pending => {
                         if let Ok(mut n) = self.notification.lock() {
@@ -793,26 +774,7 @@ impl Client {
                 if self.rebuild_priv_pending {
                     match key.code {
                         KeyCode::Char('y') | KeyCode::Char('Y') => {
-                            let rebuild_cmd = crate::sys::get_rebuild_command();
-                            
-                            // Check for dry-run mode
-                            if std::env::var("DTUI_REBUILD_DRY_RUN").is_ok() {
-                                let _ = std::process::Command::new("pkexec").arg("true").spawn();
-                                if let Ok(mut n) = self.notification.lock() {
-                                    *n = Some(crate::ui::Notification::new("Dry-run privileged rebuild".to_string()));
-                                }
-                            } else {
-                                // Run actual rebuild command with pkexec
-                                let _ = std::process::Command::new("pkexec")
-                                    .arg("sh")
-                                    .arg("-c")
-                                    .arg(&rebuild_cmd)
-                                    .spawn();
-                                if let Ok(mut n) = self.notification.lock() {
-                                    *n = Some(crate::ui::Notification::new("Privileged rebuild initiated".to_string()));
-                                }
-                            }
-                            self.rebuild_priv_pending = false;
+                            self.confirm_privileged_rebuild();
                             return Ok(());
                         }
                         KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
@@ -2972,6 +2934,64 @@ fn content_size(term_cols: u16, term_rows: u16) -> (u16, u16) {
 }
 
 impl Client {
+    /// Runs only after the explicit `y` on the `rebuild_priv_pending` prompt.
+    /// `DTUI_REBUILD_DRY_RUN=1` → `pkexec true` only (Dry-run privileged rebuild toast).
+    /// Unset → `pkexec sh -c <rebuild_cmd>` with the same string the panel copies via OSC52.
+    /// Output goes to `<state>/rebuild.log`; a second toast reports the exit status.
+    fn confirm_privileged_rebuild(&mut self) {
+        self.rebuild_priv_pending = false;
+        let rebuild_cmd = crate::sys::get_rebuild_command();
+        let action = crate::sys::RebuildAction::plan(rebuild_cmd.clone(), crate::sys::rebuild_dry_run_enabled());
+        let log_path = crate::daemon::session_state_dir()
+            .unwrap_or_else(|_| std::env::temp_dir())
+            .join("rebuild.log");
+
+        let mut command = match &action {
+            crate::sys::RebuildAction::DryRun { .. } => {
+                let mut c = std::process::Command::new("pkexec");
+                c.arg("true");
+                c
+            }
+            crate::sys::RebuildAction::Run { .. } => {
+                let mut c = std::process::Command::new("pkexec");
+                c.arg("sh").arg("-c").arg(&rebuild_cmd);
+                c
+            }
+        };
+        command.stdin(std::process::Stdio::null());
+        match std::fs::File::create(&log_path).and_then(|f| Ok((f.try_clone()?, f))) {
+            Ok((out, err)) => {
+                command.stdout(out).stderr(err);
+            }
+            Err(_) => {
+                command.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            }
+        }
+
+        let spawned = command.spawn();
+        let start = action.start_toast(&spawned.as_ref().map(|c| c.id()).map_err(|e| io::Error::new(e.kind(), e.to_string())));
+        if let Ok(mut n) = self.notification.lock() {
+            *n = Some(crate::ui::Notification::new(start.clone()));
+        }
+        if let Ok(mut log) = self.notification_log.lock() {
+            log.push(start);
+        }
+
+        if let Ok(mut child) = spawned {
+            let notification = self.notification.clone();
+            let notification_log = self.notification_log.clone();
+            std::thread::spawn(move || {
+                let msg = action.exit_toast(&child.wait(), &log_path);
+                if let Ok(mut n) = notification.lock() {
+                    *n = Some(crate::ui::Notification::new(msg.clone()));
+                }
+                if let Ok(mut log) = notification_log.lock() {
+                    log.push(msg);
+                }
+            });
+        }
+    }
+
     fn draw_pane_snapshot(&self, f: &mut Frame, area: Rect, window: &crate::ipc::WindowSnapshot, theme: ThemeMode) {
         let title_area = Rect {
             x: area.x,

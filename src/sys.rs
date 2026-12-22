@@ -395,6 +395,77 @@ pub fn get_rebuild_command() -> String {
     "nixos-rebuild switch --ask".to_string()
 }
 
+/// Env var that turns the confirmed privileged rebuild into a dry run (`pkexec true` only).
+pub const REBUILD_DRY_RUN_ENV: &str = "DTUI_REBUILD_DRY_RUN";
+
+/// Dry-run is on when the env var is set to anything other than empty or `0`.
+pub fn rebuild_dry_run_from_value(value: Option<&str>) -> bool {
+    matches!(value, Some(v) if !v.is_empty() && v != "0")
+}
+
+pub fn rebuild_dry_run_enabled() -> bool {
+    rebuild_dry_run_from_value(std::env::var(REBUILD_DRY_RUN_ENV).ok().as_deref())
+}
+
+/// What a confirmed (`y`) privileged rebuild will do. `cmd` is the exact string the
+/// SystemInfo panel copies via OSC52 (`get_rebuild_command()`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RebuildAction {
+    /// Only `pkexec true` is spawned; the rebuild command is never executed.
+    DryRun { cmd: String },
+    /// `pkexec sh -c <cmd>` is spawned.
+    Run { cmd: String },
+}
+
+impl RebuildAction {
+    pub fn plan(cmd: String, dry_run: bool) -> Self {
+        if dry_run {
+            RebuildAction::DryRun { cmd }
+        } else {
+            RebuildAction::Run { cmd }
+        }
+    }
+
+    /// argv handed to `std::process::Command`.
+    pub fn argv(&self) -> Vec<String> {
+        match self {
+            RebuildAction::DryRun { .. } => vec!["pkexec".into(), "true".into()],
+            RebuildAction::Run { cmd } => vec!["pkexec".into(), "sh".into(), "-c".into(), cmd.clone()],
+        }
+    }
+
+    /// Toast for the spawn result (`Ok(pid)` or the spawn error).
+    pub fn start_toast(&self, spawned: &std::io::Result<u32>) -> String {
+        match (self, spawned) {
+            (RebuildAction::DryRun { cmd }, Ok(_)) => {
+                format!("Dry-run privileged rebuild: would run pkexec sh -c '{}'", cmd)
+            }
+            (RebuildAction::DryRun { cmd }, Err(e)) => {
+                format!("Dry-run privileged rebuild ('{}'): pkexec true failed: {}", cmd, e)
+            }
+            (RebuildAction::Run { cmd }, Ok(pid)) => {
+                format!("Privileged rebuild started (pid {}): {}", pid, cmd)
+            }
+            (RebuildAction::Run { cmd }, Err(e)) => {
+                format!("Privileged rebuild failed to start ({}): {}", cmd, e)
+            }
+        }
+    }
+
+    /// Toast once the spawned process exits.
+    pub fn exit_toast(&self, status: &std::io::Result<std::process::ExitStatus>, log: &Path) -> String {
+        let what = match self {
+            RebuildAction::DryRun { .. } => "Dry-run pkexec true",
+            RebuildAction::Run { .. } => "Privileged rebuild",
+        };
+        match status {
+            Ok(st) if st.success() => format!("{} succeeded (log {})", what, log.display()),
+            Ok(st) => format!("{} failed: {} (log {})", what, st, log.display()),
+            Err(e) => format!("{} wait failed: {}", what, e),
+        }
+    }
+}
+
 /// Check if privileged rebuild is available (pkexec or polkit agent detected).
 pub fn can_privileged_rebuild() -> bool {
     let path_env = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".to_string());
@@ -565,6 +636,45 @@ mod tests {
                 assert!(g > 0);
             }
         }
+    }
+
+    #[test]
+    fn rebuild_dry_run_env_values() {
+        assert!(!rebuild_dry_run_from_value(None));
+        assert!(!rebuild_dry_run_from_value(Some("")));
+        assert!(!rebuild_dry_run_from_value(Some("0")));
+        assert!(rebuild_dry_run_from_value(Some("1")));
+        assert!(rebuild_dry_run_from_value(Some("yes")));
+    }
+
+    #[test]
+    fn rebuild_dry_run_never_executes_rebuild_cmd() {
+        let cmd = get_rebuild_command();
+        let a = RebuildAction::plan(cmd.clone(), true);
+        assert_eq!(a, RebuildAction::DryRun { cmd: cmd.clone() });
+        let argv = a.argv();
+        assert_eq!(argv, vec!["pkexec".to_string(), "true".to_string()]);
+        assert!(!argv.iter().any(|x| x.contains("rebuild") || x.contains("switch")));
+        let toast = a.start_toast(&Ok(42));
+        assert!(toast.starts_with("Dry-run privileged rebuild"), "{}", toast);
+        assert!(toast.contains(&cmd), "{}", toast);
+        let err = a.start_toast(&Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no pkexec")));
+        assert!(err.starts_with("Dry-run privileged rebuild"), "{}", err);
+    }
+
+    #[test]
+    fn rebuild_run_uses_panel_copy_string() {
+        let cmd = get_rebuild_command();
+        let a = RebuildAction::plan(cmd.clone(), false);
+        assert_eq!(a.argv(), vec!["pkexec".to_string(), "sh".into(), "-c".into(), cmd.clone()]);
+        assert_eq!(a.start_toast(&Ok(7)), format!("Privileged rebuild started (pid 7): {}", cmd));
+        let err = a.start_toast(&Err(std::io::Error::new(std::io::ErrorKind::NotFound, "nope")));
+        assert!(err.starts_with("Privileged rebuild failed to start"), "{}", err);
+        let st = std::process::Command::new("false").status();
+        let log = Path::new("/tmp/x.log");
+        assert!(a.exit_toast(&st, log).starts_with("Privileged rebuild failed"));
+        let st = std::process::Command::new("true").status();
+        assert!(a.exit_toast(&st, log).starts_with("Privileged rebuild succeeded"));
     }
 
     #[test]
